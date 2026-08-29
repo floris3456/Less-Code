@@ -22,12 +22,25 @@
  * configured by `lc_ir.canonical.canonical_yaml_bytes` in the reference
  * implementation; the column/whitespace/indention bookkeeping below mirrors
  * that emitter because the fold points depend on it.
+ *
+ * Emission and reading are deliberately *not* symmetric. This emitter
+ * reproduces the reference byte for byte; the reader (`yaml-profile.ts`) is
+ * strictly narrower than the reference, because PyYAML reads YAML 1.1 and the
+ * `yaml` package reads the YAML 1.2 core schema. Every construct where the
+ * two readers could disagree is rejected rather than guessed — see the
+ * "divergence-by-rejection" doc comment in `yaml-profile.ts`.
  */
 import { createHash } from "node:crypto";
 
 import { KernelError } from "./errors.js";
 import { normalizeValue } from "./normalize.js";
-import { compareCodePoints, isLcRecord, type LcRecord, type LcValue } from "./value.js";
+import {
+  compareCodePoints,
+  integerFromNumber,
+  isLcRecord,
+  type LcRecord,
+  type LcValue,
+} from "./value.js";
 
 /** `default_flow_style=False`, `indent` default. */
 const BEST_INDENT = 2;
@@ -87,13 +100,9 @@ function plainScalarText(value: LcValue): string {
     case "bigint":
       return value.toString(10);
     case "number":
-      if (!Number.isInteger(value)) {
-        throw new KernelError(
-          "LC_RAW_FLOAT_REJECTED",
-          `raw float ${value} cannot be emitted canonically; use lc.decimal`,
-        );
-      }
-      return BigInt(value).toString(10);
+      // Unreachable for validated input (normalization turns every canonical
+      // number into a bigint); kept as a fail-closed guard.
+      return integerFromNumber(value, "$").toString(10);
     default:
       throw new KernelError(
         "LC_ENVELOPE_INVALID",
@@ -107,11 +116,14 @@ interface NodeContext {
   readonly mapping: boolean;
   /** True when the node is a mapping key written in the `key:` form. */
   readonly simpleKey: boolean;
+  /** True for the document's root node (drives the `...` end marker). */
+  readonly root: boolean;
 }
 
-const VALUE_CONTEXT: NodeContext = { mapping: false, simpleKey: false };
-const MAPPING_VALUE_CONTEXT: NodeContext = { mapping: true, simpleKey: false };
-const SIMPLE_KEY_CONTEXT: NodeContext = { mapping: true, simpleKey: true };
+const ROOT_CONTEXT: NodeContext = { mapping: false, simpleKey: false, root: true };
+const VALUE_CONTEXT: NodeContext = { mapping: false, simpleKey: false, root: false };
+const MAPPING_VALUE_CONTEXT: NodeContext = { mapping: true, simpleKey: false, root: false };
+const SIMPLE_KEY_CONTEXT: NodeContext = { mapping: true, simpleKey: true, root: false };
 
 class CanonicalYamlEmitter {
   private readonly chunks: string[] = [];
@@ -122,12 +134,25 @@ class CanonicalYamlEmitter {
   private readonly indents: (number | null)[] = [];
   private mappingContext = false;
   private simpleKeyContext = false;
+  private rootContext = false;
+  /**
+   * Set when the document's root node is written as a *plain* scalar, which
+   * leaves the document open-ended: the reference emitter then closes the
+   * stream with an explicit `...` marker, because `--- false` alone could
+   * otherwise absorb whatever follows it. Only `null`, booleans and integers
+   * are emitted plain, so this is exactly the root-scalar-not-a-string case.
+   */
+  private openEnded = false;
 
   emitDocument(value: LcValue): string {
     this.writeIndent();
     this.writeIndicator("---", true);
-    this.emitNode(value, VALUE_CONTEXT);
+    this.emitNode(value, ROOT_CONTEXT);
     this.writeIndent();
+    if (this.openEnded) {
+      this.writeIndicator("...", true);
+      this.writeIndent();
+    }
     return this.chunks.join("");
   }
 
@@ -187,6 +212,7 @@ class CanonicalYamlEmitter {
   private emitNode(value: LcValue, context: NodeContext): void {
     this.mappingContext = context.mapping;
     this.simpleKeyContext = context.simpleKey;
+    this.rootContext = context.root;
     if (Array.isArray(value)) {
       if (value.length === 0) {
         this.writeIndicator("[", true, true);
@@ -260,6 +286,7 @@ class CanonicalYamlEmitter {
    * folding branches of the reference emitter cannot be reached.
    */
   private writePlain(text: string): void {
+    if (this.rootContext) this.openEnded = true;
     if (text.length === 0) return;
     if (!this.whitespace) {
       this.column += 1;
@@ -343,13 +370,27 @@ export function canonicalYamlBytes(value: LcValue): Uint8Array {
 }
 
 /**
+ * SHA-256 over an arbitrary byte string, "sha256:"-prefixed.
+ *
+ * This is plain byte hashing with no canonical semantics whatsoever. It is
+ * exported so callers that already hold canonical bytes (for example from
+ * {@link canonicalYamlBytes}) can hash them without a second emission, and so
+ * that "hash these bytes" can never be confused with "hash this value's
+ * canonical source form" — for the latter use {@link canonicalSourceHash}.
+ */
+export function sha256Bytes(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+/**
  * SHA-256 over the deterministic canonical YAML re-emission of a value,
  * "sha256:"-prefixed (P3-C-004).
  *
- * Unlike {@link semanticHash} the source hash is sensitive to the canonical
- * *presentation*; it is stable under file moves, sharding and re-ordering
- * because those are normalized away before emission.
+ * Unlike {@link semanticHash} the canonical source hash is sensitive to the
+ * canonical *presentation*; it is stable under file moves, sharding and
+ * re-ordering because those are normalized away before emission. It is the
+ * hash `packageSourceHash` is built on.
  */
-export function sourceHash(value: LcValue): string {
-  return `sha256:${createHash("sha256").update(canonicalYaml(value), "utf8").digest("hex")}`;
+export function canonicalSourceHash(value: LcValue): string {
+  return sha256Bytes(canonicalYamlBytes(value));
 }

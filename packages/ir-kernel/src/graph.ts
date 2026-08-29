@@ -11,19 +11,18 @@
  * The structural rules enforced here are the executable form of
  * `schemas/kernel-envelope.schema.json` from the accepted P28-A evidence.
  */
-import { parseDocument } from "yaml";
-
-import { canonicalYaml, sourceHash } from "./canonical-yaml.js";
+import { canonicalSourceHash, canonicalYaml } from "./canonical-yaml.js";
 import { KernelError } from "./errors.js";
-import { normalizeValue } from "./normalize.js";
+import { semanticHash } from "./normalize.js";
 import {
   canonicalize,
   compareCodePoints,
   isLcRecord,
-  semanticHash,
+  validateCanonicalValue,
   type LcRecord,
   type LcValue,
 } from "./value.js";
+import { parseStrictYaml } from "./yaml-profile.js";
 
 /** The only IR version this kernel speaks. */
 export const IR_VERSION = "1.0.0";
@@ -83,6 +82,29 @@ export type KernelPackage = {
   readonly package: PackageHeader;
   readonly objects: readonly KernelObject[];
 };
+
+declare const VALIDATED_BRAND: unique symbol;
+
+/**
+ * A package graph that has passed full kernel validation (P3-C-001).
+ *
+ * The brand is phantom — it exists only in the type system, so a validated
+ * package is an ordinary `KernelPackage` at runtime and spreading, copying or
+ * serializing it is lossless. {@link toKernelPackage} is the only constructor;
+ * every hash and re-emission entry point requires this type and re-validates
+ * any plain {@link KernelPackage} it is handed, so an unvalidated graph can
+ * never reach a hash.
+ */
+export type ValidatedKernelPackage = KernelPackage & {
+  readonly [VALIDATED_BRAND]: true;
+};
+
+/**
+ * Runtime side of the brand. Membership is *identity*-based on purpose: a
+ * spread copy (`{...pkg, objects: [...]}`) is a different, unvalidated graph
+ * and is re-validated on the way into a hash.
+ */
+const VALIDATED = new WeakSet<object>();
 
 /** A reference after graph resolution (P3-C-004: references bind to IDs, not names). */
 export type ResolvedRef = {
@@ -200,8 +222,13 @@ function toObject(value: LcValue, path: string): KernelObject {
  * Validate a canonical value against the stable kernel envelope and build the
  * typed package graph (P3-C-001). Stable IDs must be unique: identity is the
  * one thing the kernel may never guess.
+ *
+ * The value is first run through the strict LC-C14N-1 value-domain validator,
+ * then through the structural envelope rules. This is the *only* constructor
+ * of {@link ValidatedKernelPackage}.
  */
-export function toKernelPackage(value: LcValue): KernelPackage {
+export function toKernelPackage(value: LcValue): ValidatedKernelPackage {
+  validateCanonicalValue(value, "$");
   const record = requireRecord(value, "$");
   requireExactKeys(record, ["irVersion", "package", "objects"], "$");
   const irVersion = requireString(record, "irVersion", "$");
@@ -225,7 +252,7 @@ export function toKernelPackage(value: LcValue): KernelPackage {
       `duplicate stable object IDs: ${[...duplicates].sort(compareCodePoints).join(", ")}`,
     );
   }
-  return {
+  const pkg: KernelPackage = {
     irVersion,
     package: {
       id: requireString(header, "id", "$.package", STABLE_ID_RE),
@@ -235,6 +262,37 @@ export function toKernelPackage(value: LcValue): KernelPackage {
     },
     objects,
   };
+  VALIDATED.add(pkg);
+  return pkg as ValidatedKernelPackage;
+}
+
+/**
+ * Project a possibly-untrusted package graph into the canonical value domain.
+ *
+ * Callers reach this with values that only *claim* to be a `KernelPackage`
+ * (they may have been built or patched in plain JS), so a shape failure in
+ * the projection is a kernel rejection, not a host `TypeError`.
+ */
+function packageValueChecked(pkg: KernelPackage): LcValue {
+  if (!isLcRecord(pkg)) invalid("$", "expected a package graph");
+  try {
+    return packageValue(pkg);
+  } catch (err) {
+    if (err instanceof KernelError) throw err;
+    invalid("$", `not a well-formed package graph: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * Full kernel validation before hashing or re-emission (P3-C-001).
+ *
+ * A package that {@link toKernelPackage} produced is returned untouched; any
+ * other graph — including a spread copy with re-ordered objects, or one
+ * assembled by hand — is projected back into the value domain and re-validated,
+ * so structural faults such as duplicate stable IDs can never be hashed over.
+ */
+function ensureValidated(pkg: KernelPackage): KernelPackage {
+  return VALIDATED.has(pkg) ? pkg : toKernelPackage(packageValueChecked(pkg));
 }
 
 function extensionsValue(
@@ -313,19 +371,28 @@ export function normalizePackage(pkg: KernelPackage): KernelPackage {
   };
 }
 
-/** Package semantic hash: identity of meaning, blind to layout and order (P3-C-003). */
+/**
+ * Package semantic hash: identity of meaning, blind to layout and order
+ * (P3-C-003). Runs full kernel validation first.
+ */
 export function packageSemanticHash(pkg: KernelPackage): string {
-  return semanticHash(normalizeValue(packageValue(pkg)));
+  return semanticHash(packageValue(ensureValidated(pkg)));
 }
 
-/** Package source hash: SHA-256 over the deterministic canonical re-emission (P3-C-004). */
+/**
+ * Package source hash: SHA-256 over the deterministic canonical re-emission
+ * (P3-C-004). Runs full kernel validation first.
+ */
 export function packageSourceHash(pkg: KernelPackage): string {
-  return sourceHash(packageValue(pkg));
+  return canonicalSourceHash(packageValue(ensureValidated(pkg)));
 }
 
-/** The deterministic canonical YAML document for a package (P3-C-004). */
+/**
+ * The deterministic canonical YAML document for a package (P3-C-004). Runs
+ * full kernel validation first.
+ */
 export function canonicalPackageYaml(pkg: KernelPackage): string {
-  return canonicalYaml(packageValue(pkg));
+  return canonicalYaml(packageValue(ensureValidated(pkg)));
 }
 
 /** Look an object up by stable ID; names, modules and paths are never keys. */
@@ -376,7 +443,7 @@ function fromYaml(value: unknown, path: string, active: Set<object>): LcValue {
       return value;
     case "number":
       // With intAsBigInt every YAML integer arrives as bigint, so any number
-      // here came from a float-tagged scalar.
+      // here came from a float-shaped scalar.
       throw new KernelError(
         "LC_RAW_FLOAT_REJECTED",
         `raw floating-point value ${value} at ${path}; use a typed scaled decimal ({"$type":"lc.decimal",...})`,
@@ -415,22 +482,19 @@ function fromYaml(value: unknown, path: string, active: Set<object>): LcValue {
 }
 
 /**
- * Parse one canonical YAML document into the LC-C14N-1 value domain.
- * Duplicate keys, raw floats and non-string keys are rejected; comments,
- * quoting and key order are discarded as presentation.
+ * Parse one canonical YAML document into the LC-C14N-1 value domain, under
+ * the strict reader profile (see `yaml-profile.ts`).
+ *
+ * Duplicate keys, raw floats and non-string keys are rejected, as are the
+ * constructs the canonical emitter never produces and the ambiguous YAML 1.1
+ * scalar spellings this reader and the PyYAML reference would read
+ * differently. Comments, quoting and key order are discarded as presentation.
  */
 export function parseCanonicalYaml(source: string, origin = "$"): LcValue {
-  const doc = parseDocument(source, { intAsBigInt: true, uniqueKeys: true });
-  for (const err of doc.errors) {
-    if (/unique|duplicate/i.test(err.message)) {
-      throw new KernelError("LC_DUPLICATE_KEY", `${origin}: ${err.message}`);
-    }
-    throw new KernelError("LC_PARSE_ERROR", `${origin}: ${err.message}`);
-  }
-  return fromYaml(doc.toJS({ mapAsMap: true }), origin, new Set<object>());
+  return fromYaml(parseStrictYaml(source, origin), origin, new Set<object>());
 }
 
 /** Parse a single-document canonical package (the re-emitted source form). */
-export function parseKernelPackage(source: string, origin = "$"): KernelPackage {
+export function parseKernelPackage(source: string, origin = "$"): ValidatedKernelPackage {
   return toKernelPackage(parseCanonicalYaml(source, origin));
 }

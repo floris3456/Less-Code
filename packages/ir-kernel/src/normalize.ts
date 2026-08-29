@@ -12,22 +12,25 @@
  * - all other (domain-owned) arrays keep their authored order, because for
  *   those the order *is* the meaning;
  * - integers are normalized to arbitrary-precision `bigint`;
- * - typed scaled decimals are atomic: exactly `$type`, `coefficient`, `scale`.
+ * - typed scaled decimals are atomic: exactly `$type`, `coefficient`,
+ *   `scale`, with `scale` in the canonical `bigint` spelling.
  *
  * This is a behaviour-for-behaviour port of `lc_ir.canonical.canonicalize`
  * from the accepted P28-A reference implementation.
  */
 import { KernelError } from "./errors.js";
 import {
+  DECIMAL_TYPE,
   canonicalize,
   compareCodePoints,
+  integerFromNumber,
   isLcRecord,
+  sha256Utf8,
+  validateCanonicalValue,
+  validateDecimal,
   type LcRecord,
   type LcValue,
 } from "./value.js";
-
-const DECIMAL_KEYS = ["$type", "coefficient", "scale"] as const;
-const CANONICAL_COEFFICIENT = /^(?:0|-?[1-9][0-9]*)$/;
 
 /** Python truthiness, used by the recorded reference reference-ordering key. */
 function truthy(value: LcValue | undefined): boolean {
@@ -76,47 +79,6 @@ function compareRefs(a: LcValue, b: LcValue): number {
   return compareCodePoints(left[4], right[4]);
 }
 
-function normalizeDecimal(value: LcRecord, path: readonly string[]): LcValue {
-  const at = pathText(path);
-  const keys = Object.keys(value);
-  if (keys.length !== DECIMAL_KEYS.length || !DECIMAL_KEYS.every((k) => k in value)) {
-    throw new KernelError(
-      "LC_ENVELOPE_INVALID",
-      `decimal at ${at} must contain exactly $type, coefficient and scale`,
-    );
-  }
-  const coefficient = value["coefficient"];
-  if (typeof coefficient !== "string" || !CANONICAL_COEFFICIENT.test(coefficient)) {
-    throw new KernelError(
-      "LC_ENVELOPE_INVALID",
-      `non-canonical decimal coefficient at ${at}: ${String(coefficient)}`,
-    );
-  }
-  const scale = value["scale"];
-  const scaleInt = toInteger(scale, at);
-  if (scaleInt === null || scaleInt < 0n) {
-    throw new KernelError(
-      "LC_ENVELOPE_INVALID",
-      `decimal scale at ${at} must be a non-negative integer`,
-    );
-  }
-  return { $type: "lc.decimal", coefficient, scale: scaleInt };
-}
-
-function toInteger(value: LcValue | undefined, at: string): bigint | null {
-  if (typeof value === "bigint") return value;
-  if (typeof value === "number") {
-    if (!Number.isInteger(value)) {
-      throw new KernelError(
-        "LC_RAW_FLOAT_REJECTED",
-        `raw float forbidden at ${at}; use lc.decimal`,
-      );
-    }
-    return BigInt(value);
-  }
-  return null;
-}
-
 function pathText(path: readonly string[]): string {
   return path.length === 0 ? "$" : `$.${path.join(".")}`;
 }
@@ -124,35 +86,29 @@ function pathText(path: readonly string[]): string {
 /**
  * Return the graph-normalized form of a canonical value (P3-C-003).
  *
+ * The value is first run through the strict LC-C14N-1 value-domain validator
+ * (see `value.ts`), so normalization only ever sees values the reference can
+ * also represent.
+ *
  * `path` is the location of `value` inside the package; callers normalizing a
  * whole package pass the default (root), which is what makes the top-level
  * `objects` list — and only that list — order by stable ID.
  */
 export function normalizeValue(value: LcValue, path: readonly string[] = []): LcValue {
-  return normalizeInner(value, path, new Set<object>());
+  validateCanonicalValue(value, pathText(path));
+  return normalizeInner(value, path);
 }
 
-function normalizeInner(
-  value: LcValue,
-  path: readonly string[],
-  active: Set<object>,
-): LcValue {
+function normalizeInner(value: LcValue, path: readonly string[]): LcValue {
   if (value === null) return null;
   switch (typeof value) {
     case "boolean":
     case "bigint":
     case "string":
       return value;
-    case "number": {
-      const integer = toInteger(value, pathText(path));
-      if (integer === null) {
-        throw new KernelError(
-          "LC_RAW_FLOAT_REJECTED",
-          `raw float forbidden at ${pathText(path)}; use lc.decimal`,
-        );
-      }
-      return integer;
-    }
+    case "number":
+      // Validated above: a raw number is canonical only as a safe integer.
+      return integerFromNumber(value, pathText(path));
     case "object":
       break;
     default:
@@ -162,35 +118,44 @@ function normalizeInner(
       );
   }
 
-  const container = value as object;
-  if (active.has(container)) {
-    throw new KernelError("LC_ENVELOPE_INVALID", `cyclic value forbidden at ${pathText(path)}`);
+  if (Array.isArray(value)) {
+    const itemPath = [...path, "[]"];
+    const items = value.map((item) => normalizeInner(item, itemPath));
+    if (path.length === 1 && path[0] === "objects") {
+      return [...items].sort((a, b) => compareCodePoints(objectSortKey(a), objectSortKey(b)));
+    }
+    if (path.length > 0 && path[path.length - 1] === "refs") {
+      return [...items].sort(compareRefs);
+    }
+    return items;
   }
-  active.add(container);
-  try {
-    if (Array.isArray(value)) {
-      const itemPath = [...path, "[]"];
-      const items = value.map((item) => normalizeInner(item, itemPath, active));
-      if (path.length === 1 && path[0] === "objects") {
-        return [...items].sort((a, b) => compareCodePoints(objectSortKey(a), objectSortKey(b)));
-      }
-      if (path.length > 0 && path[path.length - 1] === "refs") {
-        return [...items].sort(compareRefs);
-      }
-      return items;
-    }
-    const record = value as LcRecord;
-    if (record["$type"] === "lc.decimal") {
-      return normalizeDecimal(record, path);
-    }
-    const out: Record<string, LcValue> = {};
-    for (const key of Object.keys(record).sort(compareCodePoints)) {
-      const child = record[key];
-      if (child === undefined) continue;
-      out[key] = normalizeInner(child, [...path, key], active);
-    }
-    return out;
-  } finally {
-    active.delete(container);
+  const record = value as LcRecord;
+  if (record["$type"] === DECIMAL_TYPE) {
+    const { coefficient, scale } = validateDecimal(record, pathText(path));
+    return { $type: DECIMAL_TYPE, coefficient, scale };
   }
+  const out: Record<string, LcValue> = {};
+  for (const key of Object.keys(record).sort(compareCodePoints)) {
+    out[key] = normalizeInner(record[key]!, [...path, key]);
+  }
+  return out;
+}
+
+/**
+ * The LC-C14N-1 semantic hash: SHA-256 over the canonical compact JSON of the
+ * *graph-normalized* value, "sha256:"-prefixed (P3-C-001, P3-C-003).
+ *
+ * Normalization is part of the definition, not a step callers must remember:
+ * this mirrors the reference, whose `semantic_hash` hashes
+ * `canonical_json_bytes`, which canonicalizes (and therefore graph-normalizes)
+ * its input. Because {@link normalizeValue} is idempotent, this makes
+ * `semanticHash(v) === semanticHash(normalizeValue(v))` hold for *every* value
+ * in the domain — including the two accepted decimal `scale` spellings and
+ * the order-normalized `objects` and `refs` lists.
+ *
+ * {@link canonicalize} remains the pure serializer of an already-normalized
+ * value; use it when the normalization step has already happened.
+ */
+export function semanticHash(value: LcValue): string {
+  return sha256Utf8(canonicalize(normalizeValue(value)));
 }

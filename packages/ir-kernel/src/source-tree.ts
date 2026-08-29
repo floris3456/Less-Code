@@ -14,7 +14,7 @@ import { KernelError } from "./errors.js";
 import {
   parseCanonicalYaml,
   toKernelPackage,
-  type KernelPackage,
+  type ValidatedKernelPackage,
 } from "./graph.js";
 import { compareCodePoints, isLcRecord } from "./value.js";
 
@@ -44,7 +44,7 @@ function listShards(root: string): string[] {
  * (P3-C-004). Discovery order is deterministic but non-semantic: graph
  * normalization (P3-C-003) re-orders objects by stable ID before hashing.
  */
-export function loadSourceTree(root: string): KernelPackage {
+export function loadSourceTree(root: string): ValidatedKernelPackage {
   const manifestPath = join(root, MANIFEST);
   if (!existsSync(manifestPath) || !statSync(manifestPath).isFile()) {
     throw new KernelError(
