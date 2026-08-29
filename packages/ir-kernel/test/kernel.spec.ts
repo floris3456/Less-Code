@@ -75,13 +75,9 @@ spec:
   });
 });
 
+// T01 and T03–T07 are concrete in test/parity.spec.ts, run against the
+// recorded P28-A golden vectors.
 describe("P28-A closure cases (pending surfaces)", () => {
-  it.todo("T01 deterministic parse serialize round trip");
-  it.todo("T03 object and ref source reorder is hash stable");
-  it.todo("T04 rename preserves id and changes semantic hash");
-  it.todo("T05 reparent preserves id");
-  it.todo("T06 file move preserves identity and semantic hash");
-  it.todo("T07 typed references resolve by id after rename");
   it.todo("T08 typed reference kind mismatch blocks compile");
   it.todo("T09 unknown extension is preserved losslessly");
   it.todo("T10 namespace collision is rejected");

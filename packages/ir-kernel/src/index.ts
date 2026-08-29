@@ -5,35 +5,54 @@
  * architecture (release Phase_03_2026-08-19). The test suite encodes the
  * P28-A closure cases; nothing here may weaken a case to pass it.
  *
- * LC-C14N-1 profile (P28-A canonical_profile, evidence-pinned):
- * - allowed scalars: null, boolean, arbitrary-precision integer, Unicode
- *   string; raw floats are rejected
- * - business decimals: {"$type":"lc.decimal","coefficient":"<int>","scale":n}
- * - map ordering: lexicographic by key (code-unit order)
- * - semantic hash: SHA-256 over canonical compact JSON, "sha256:" prefixed
- * - presentation metadata (comments, formatting, aliases, file paths) is
- *   non-semantic
+ * Layering:
+ * - `value` — the LC-C14N-1 value domain and canonical JSON / semantic hash
+ * - `normalize` — graph normalization of canonical values (P3-C-003)
+ * - `canonical-yaml` — deterministic canonical re-emission and source hash
+ * - `graph` — the stable kernel envelope and the package graph
+ * - `source-tree` — layout-independent multi-file assembly (P3-C-004)
  */
-import { createHash } from "node:crypto";
 import { parseAllDocuments } from "yaml";
 
-/** Canonical scalar values under LC-C14N-1. Raw floats are rejected. */
-export type LcScalar = null | boolean | bigint | string | LcDecimal;
+import { KernelError } from "./errors.js";
+import type { LcValue } from "./value.js";
 
-/**
- * Typed scaled decimal — the only representation of fractional business
- * numbers. {"$type":"lc.decimal","coefficient":"100000","scale":2}
- * represents exactly 1000.00 and preserves declared scale.
- */
-export interface LcDecimal {
-  readonly $type: "lc.decimal";
-  /** Arbitrary-precision integer coefficient as a decimal string. */
-  readonly coefficient: string;
-  /** Non-negative declared scale. */
-  readonly scale: number;
-}
-
-export type LcValue = LcScalar | LcValue[] | { readonly [key: string]: LcValue };
+export { KernelError, type KernelErrorCode } from "./errors.js";
+export {
+  canonicalize,
+  compareCodePoints,
+  isLcDecimal,
+  isLcRecord,
+  semanticHash,
+  type LcDecimal,
+  type LcRecord,
+  type LcScalar,
+  type LcValue,
+} from "./value.js";
+export { normalizeValue } from "./normalize.js";
+export { canonicalYaml, canonicalYamlBytes, sourceHash } from "./canonical-yaml.js";
+export {
+  IR_VERSION,
+  LIFECYCLES,
+  canonicalPackageYaml,
+  findObject,
+  normalizePackage,
+  packageSemanticHash,
+  packageSourceHash,
+  packageValue,
+  parseCanonicalYaml,
+  parseKernelPackage,
+  resolveReferences,
+  toKernelPackage,
+  type ExtensionEnvelope,
+  type KernelLifecycle,
+  type KernelObject,
+  type KernelPackage,
+  type KernelRef,
+  type PackageHeader,
+  type ResolvedRef,
+} from "./graph.js";
+export { loadSourceTree } from "./source-tree.js";
 
 /** Minimal stable envelope carried by every package and semantic object (P3-C-001). */
 export interface ObjectEnvelope {
@@ -58,108 +77,7 @@ export interface ExtensionDeclaration {
   readonly required: boolean;
 }
 
-export type KernelErrorCode =
-  | "LC_PARSE_ERROR"
-  | "LC_DUPLICATE_KEY"
-  | "LC_RAW_FLOAT_REJECTED"
-  | "LC_ENVELOPE_INVALID"
-  | "LC_UNKNOWN_REQUIRED_EXTENSION"
-  | "LC_NAMESPACE_COLLISION"
-  | "LC_REF_KIND_MISMATCH"
-  | "LC_UNAVAILABLE_KIND_VERSION"
-  | "LC_NOT_IMPLEMENTED";
-
-export class KernelError extends Error {
-  constructor(
-    readonly code: KernelErrorCode,
-    message: string,
-  ) {
-    super(message);
-    this.name = "KernelError";
-  }
-}
-
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isLcDecimal(v: unknown): v is LcDecimal {
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    !Array.isArray(v) &&
-    (v as Record<string, unknown>)["$type"] === "lc.decimal" &&
-    typeof (v as Record<string, unknown>)["coefficient"] === "string" &&
-    /^-?\d+$/.test((v as Record<string, unknown>)["coefficient"] as string) &&
-    typeof (v as Record<string, unknown>)["scale"] === "number" &&
-    Number.isInteger((v as Record<string, unknown>)["scale"]) &&
-    ((v as Record<string, unknown>)["scale"] as number) >= 0
-  );
-}
-
-/** JSON string escaping per JSON.stringify (sufficient for compact canonical JSON). */
-function canonString(s: string): string {
-  return JSON.stringify(s);
-}
-
-/**
- * LC-C14N-1 canonical compact JSON of a semantic value:
- * lexicographic map keys, arbitrary-precision integers emitted as bare
- * digits, typed scaled decimals as ordinary maps (their keys sort
- * lexicographically like any map), list order preserved, no whitespace.
- *
- * Object-by-stable-ID and reference ordering (P3-C-003) are graph
- * normalization concerns applied before canonicalization; this function
- * canonicalizes an already-normalized value.
- */
-export function canonicalize(value: LcValue): string {
-  if (value === null) return "null";
-  switch (typeof value) {
-    case "boolean":
-      return value ? "true" : "false";
-    case "bigint":
-      return value.toString(10);
-    case "string":
-      return canonString(value);
-    case "number":
-      // Numbers never appear in a well-formed LcValue: integers are bigint,
-      // fractional values are typed decimals. Reject rather than guess.
-      throw new KernelError(
-        "LC_RAW_FLOAT_REJECTED",
-        `raw number ${value} is not a canonical scalar; use integer (bigint) or lc.decimal`,
-      );
-    case "object":
-      break;
-    default:
-      throw new KernelError("LC_PARSE_ERROR", `unsupported value type: ${typeof value}`);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((v) => canonicalize(v)).join(",")}]`;
-  }
-  const record = value as { readonly [key: string]: LcValue };
-  const keys = Object.keys(record).sort();
-  const parts: string[] = [];
-  for (const key of keys) {
-    const v = record[key];
-    if (v === undefined) continue;
-    // LcDecimal scale is a plain JS number by construction; emit it as an
-    // integer without routing through the raw-number rejection.
-    const encoded =
-      isLcDecimal(record) && key === "scale" && typeof v === "number"
-        ? String(v)
-        : canonicalize(v);
-    parts.push(`${canonString(key)}:${encoded}`);
-  }
-  return `{${parts.join(",")}}`;
-}
-
-/** SHA-256 over LC-C14N-1 canonical compact JSON, "sha256:"-prefixed. */
-export function semanticHash(value: LcValue): string {
-  return `sha256:${createHash("sha256").update(canonicalize(value), "utf8").digest("hex")}`;
-}
-
-/** SHA-256 over the exact source bytes provided (deterministic re-emission TBD with sharding, P3-C-004). */
-export function sourceHash(sourceBytes: Uint8Array | string): string {
-  return `sha256:${createHash("sha256").update(sourceBytes).digest("hex")}`;
-}
 
 /**
  * Convert a parsed YAML value into an LcValue, enforcing LC-C14N-1 scalar
