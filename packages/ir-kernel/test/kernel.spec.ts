@@ -61,12 +61,16 @@ spec:
       .toThrowError(expect.objectContaining({ code: "LC_DUPLICATE_KEY" }));
   });
 
+  // Scaffold-phase placeholder upgraded to a real assertion (not a numbered
+  // P28-A case): kernel errors carry stable machine-readable codes.
   it("KernelError carries a stable machine-readable code", () => {
+    expect(canonicalize(null)).toBe("null");
     try {
-      canonicalize(null);
-      expect.unreachable("stub must throw until implemented");
+      parsePackage(":\n  - not: [valid");
+      expect.unreachable("malformed YAML must throw");
     } catch (err) {
       expect(err).toBeInstanceOf(KernelError);
+      expect((err as KernelError).code).toBe("LC_PARSE_ERROR");
     }
   });
 });
