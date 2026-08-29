@@ -106,14 +106,45 @@ export type ValidatedKernelPackage = KernelPackage & {
  */
 const VALIDATED = new WeakSet<object>();
 
-/** A reference after graph resolution (P3-C-004: references bind to IDs, not names). */
+/**
+ * Outcome of resolving one typed reference (P3-C-002 compatibility outcome).
+ *
+ * - `resolved` — an object with that stable ID exists and its kind is exactly
+ *   the declared `expectedKind`;
+ * - `missing` — no object carries the stable ID. Blocking when the reference
+ *   is required, a warning when it is optional;
+ * - `kind-mismatch` — the target exists but is of another kind. Always
+ *   blocking: a typed edge that points at the wrong type is never usable,
+ *   whether or not it is required.
+ */
+export type RefStatus = "resolved" | "missing" | "kind-mismatch";
+
+/**
+ * A reference after graph resolution (P3-C-004: references bind to IDs, not
+ * names), carrying its own fail-closed outcome.
+ *
+ * `expectedKind` is part of the result on purpose: without it a resolution
+ * cannot express a kind mismatch, and a caller would have to re-derive the
+ * declared kind from the source graph to find out whether the edge is usable.
+ * {@link ResolvedRef.status} is therefore the single place the compatibility
+ * outcome of an edge is decided, and {@link validateReferences} is the
+ * fail-closed form used before a graph is treated as compilable.
+ */
 export type ResolvedRef = {
   readonly role: string;
   readonly targetId: string;
+  /** The kind the reference declares its target must have. */
+  readonly expectedKind: string;
   /** Kind of the resolved target, or null when no object carries that stable ID. */
   readonly targetKind: string | null;
   readonly required: boolean;
+  readonly status: RefStatus;
 };
+
+/** True for outcomes that must never reach a compiler (deny by default). */
+export function isBlockingRef(ref: ResolvedRef): boolean {
+  return ref.status === "kind-mismatch" || (ref.status === "missing" && ref.required);
+}
 
 function invalid(path: string, message: string): never {
   throw new KernelError("LC_ENVELOPE_INVALID", `${path}: ${message}`);
@@ -291,8 +322,10 @@ function packageValueChecked(pkg: KernelPackage): LcValue {
  * assembled by hand — is projected back into the value domain and re-validated,
  * so structural faults such as duplicate stable IDs can never be hashed over.
  */
-function ensureValidated(pkg: KernelPackage): KernelPackage {
-  return VALIDATED.has(pkg) ? pkg : toKernelPackage(packageValueChecked(pkg));
+export function ensureValidated(pkg: KernelPackage): ValidatedKernelPackage {
+  return VALIDATED.has(pkg)
+    ? (pkg as ValidatedKernelPackage)
+    : toKernelPackage(packageValueChecked(pkg));
 }
 
 function extensionsValue(
@@ -318,7 +351,12 @@ function refValue(ref: KernelRef): LcValue {
   };
 }
 
-function objectValue(object: KernelObject): LcValue {
+/**
+ * The canonical value of a single semantic object — the input of an object's
+ * source hash (P3-C-004), which is taken over the object as authored, before
+ * any registry normalization.
+ */
+export function objectValue(object: KernelObject): LcValue {
   return {
     id: object.id,
     kind: object.kind,
@@ -404,10 +442,15 @@ export function findObject(pkg: KernelPackage, id: string): KernelObject | undef
  * Resolve every typed reference in the graph by stable ID (P3-C-004).
  *
  * Resolution is by identity alone, so renaming or reparenting a target leaves
- * every reference intact. `targetKind` is null when the stable ID is not in
- * the package; turning that — or a mismatch against `expectedKind` — into a
- * blocking diagnostic is the compiler contract's job (T08/T19), not the
- * graph's.
+ * every reference intact. Each result carries its own {@link RefStatus}, so a
+ * dangling target and a kind mismatch are values a caller can branch on
+ * rather than facts it has to re-derive. This form does not throw: holding an
+ * unusable graph is legal — the source of a package that cannot compile must
+ * still be readable and re-emittable (T12, T16). Refusing to *use* it is
+ * {@link validateReferences}, which is what building a compile input does.
+ *
+ * The returned map is keyed by stable object ID; objects and their references
+ * are visited in normalized order, so iteration is deterministic.
  */
 export function resolveReferences(
   pkg: KernelPackage,
@@ -418,13 +461,58 @@ export function resolveReferences(
   for (const object of normalized.objects) {
     resolved.set(
       object.id,
-      object.refs.map((ref) => ({
-        role: ref.role,
-        targetId: ref.target,
-        targetKind: index.get(ref.target)?.kind ?? null,
-        required: ref.required,
-      })),
+      object.refs.map((ref) => {
+        const targetKind = index.get(ref.target)?.kind ?? null;
+        const status: RefStatus =
+          targetKind === null
+            ? "missing"
+            : targetKind === ref.expectedKind
+              ? "resolved"
+              : "kind-mismatch";
+        return {
+          role: ref.role,
+          targetId: ref.target,
+          expectedKind: ref.expectedKind,
+          targetKind,
+          required: ref.required,
+          status,
+        };
+      }),
     );
+  }
+  return resolved;
+}
+
+/**
+ * The fail-closed form of {@link resolveReferences} (P3-C-002 deny-by-default).
+ *
+ * Throws on the first blocking outcome in normalized order — a required
+ * reference with no target (`LC_REF_MISSING`) or any reference whose target
+ * has the wrong kind (`LC_REF_KIND_MISMATCH`) — and otherwise returns the
+ * resolution map. A *missing optional* reference is not blocking: the
+ * reference implementation records it as a warning, and downgrading an
+ * optional edge is exactly what "optional" means.
+ */
+export function validateReferences(
+  pkg: KernelPackage,
+): ReadonlyMap<string, readonly ResolvedRef[]> {
+  const resolved = resolveReferences(pkg);
+  for (const [objectId, refs] of resolved) {
+    for (const ref of refs) {
+      if (ref.status === "kind-mismatch") {
+        throw new KernelError(
+          "LC_REF_KIND_MISMATCH",
+          `${objectId}: reference ${ref.role} expected ${ref.expectedKind} but resolved ` +
+            `${String(ref.targetKind)}`,
+        );
+      }
+      if (ref.status === "missing" && ref.required) {
+        throw new KernelError(
+          "LC_REF_MISSING",
+          `${objectId}: reference ${ref.role} targets missing stable ID ${ref.targetId}`,
+        );
+      }
+    }
   }
   return resolved;
 }

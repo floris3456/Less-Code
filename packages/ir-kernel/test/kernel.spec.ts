@@ -16,7 +16,8 @@
  * report.
  *
  * Rule: implementation changes to make these pass; cases are never weakened.
- * `it.todo` entries become concrete as the corresponding surface lands.
+ * Every P28-A closure case is now concrete; see the map at the foot of this
+ * file for the suite each one lives in.
  */
 import { describe, expect, it } from "vitest";
 
@@ -189,20 +190,12 @@ describe("LC-C14N-1 canonical profile", () => {
   });
 });
 
-// T01 and T03–T07 are concrete in test/parity.spec.ts, run against the
-// recorded P28-A golden vectors. The mutation cases live in
-// test/mutation.spec.ts and the cross-implementation vectors in
-// test/differential.spec.ts.
-describe("P28-A closure cases (pending surfaces)", () => {
-  it.todo("T08 typed reference kind mismatch blocks compile");
-  it.todo("T09 unknown extension is preserved losslessly");
-  it.todo("T10 namespace collision is rejected");
-  it.todo("T11 old reader / new writer: optional extension is opaque");
-  it.todo("T12 old reader / new writer: required extension blocks");
-  it.todo("T13 new reader / old writer: kind is migrated");
-  it.todo("T14 plugin uninstall fails safely and keeps IR");
-  it.todo("T15 extension migration is versioned and idempotent");
-  it.todo("T16 unavailable kind version is preserved but blocks");
-  it.todo("T19 compiler contract is normalized, not raw source");
-  it.todo("T20 shared fixture covers required domains and SecretRef");
-});
+// Where the rest of the P28-A closure cases live, all against the recorded
+// golden vectors in test/fixtures/p28a/:
+//
+// - T01, T03–T07 (graph normalization, stable identity) — test/parity.spec.ts
+// - T08–T16, T19, T20 (extension registry, compatibility outcomes, the
+//   normalized compiler contract) — test/compatibility.spec.ts
+//
+// The mutation cases live in test/mutation.spec.ts and the
+// cross-implementation vectors in test/differential.spec.ts.

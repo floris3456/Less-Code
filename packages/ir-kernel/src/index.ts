@@ -14,6 +14,11 @@
  * - `canonical-yaml` — deterministic canonical re-emission and source hash
  * - `graph` — the stable kernel envelope and the package graph
  * - `source-tree` — layout-independent multi-file assembly (P3-C-004)
+ * - `json-schema` — the fail-closed JSON Schema subset the registry enforces
+ * - `registry` — namespaces, exact schema versions and explicit migration
+ *   edges as an immutable value (P3-C-002)
+ * - `compiler` — the normalized compiler contract and the compatibility
+ *   outcome of a package against a registry (P3-C-002)
  *
  * Every public entry point that hashes, canonicalizes, normalizes, emits or
  * validates runs the strict value-domain validator first, and every package
@@ -43,8 +48,11 @@ export {
   IR_VERSION,
   LIFECYCLES,
   canonicalPackageYaml,
+  ensureValidated,
   findObject,
+  isBlockingRef,
   normalizePackage,
+  objectValue,
   packageSemanticHash,
   packageSourceHash,
   packageValue,
@@ -52,13 +60,60 @@ export {
   parseKernelPackage,
   resolveReferences,
   toKernelPackage,
+  validateReferences,
   type ExtensionEnvelope,
   type KernelLifecycle,
   type KernelObject,
   type KernelPackage,
   type KernelRef,
   type PackageHeader,
+  type RefStatus,
   type ResolvedRef,
   type ValidatedKernelPackage,
 } from "./graph.js";
 export { loadSourceTree } from "./source-tree.js";
+export { assertSupportedSchema, schemaErrors } from "./json-schema.js";
+export {
+  buildDefaultRegistry,
+  claimNamespace,
+  currentExtensionVersion,
+  currentKindVersion,
+  emptyRegistry,
+  hasExtension,
+  hasKind,
+  isRegistryError,
+  migrateExtension,
+  migrateKind,
+  namespaceForKind,
+  registerExtension,
+  registerKind,
+  registerMigration,
+  validateExtension,
+  validateKind,
+  withoutNamespace,
+  type ExtensionRegistry,
+  type Migration,
+  type MigrationRegistration,
+  type MigrationResult,
+  type NamespaceClaim,
+  type RegisteredMigration,
+  type RegisteredSchema,
+  type SchemaLoader,
+  type SchemaOwner,
+  type SchemaRegistration,
+} from "./registry.js";
+export {
+  CANONICAL_PROFILE,
+  COMPILER_CONTRACT_VERSION,
+  CompileBlockedError,
+  buildCompileInput,
+  compileInputValue,
+  type CompileInput,
+  type CompiledObject,
+  type CompiledPackageHeader,
+  type CompiledRef,
+  type Diagnostic,
+  type DiagnosticCode,
+  type DiagnosticSeverity,
+  type OpaqueExtension,
+} from "./compiler.js";

@@ -9,8 +9,12 @@
  * itself a defect (M13, M14).
  *
  * M01 (duplicate YAML keys) lives in `kernel.spec.ts` next to the P28-A
- * profile cases it belongs to. M23–M28 are extension-registry cases and are
- * out of scope until that surface lands (T08–T16, T19, T20).
+ * profile cases it belongs to. M23–M27 are the extension-registry and
+ * reference-resolution cases; they mutate the *shared P28-A fixture* rather
+ * than the local demo package, because the mutation only means anything
+ * against a registry that really owns the kinds and extensions involved.
+ * M28 (shard manifest integrity) is out of scope for this surface and has no
+ * case here.
  *
  * Cross-implementation note for M17: under the strict reader profile these
  * ambiguous YAML 1.1 spellings are *rejected*, while the PyYAML reference
@@ -25,19 +29,27 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  CompileBlockedError,
+  buildCompileInput,
   canonicalPackageYaml,
   canonicalSourceHash,
   canonicalYaml,
   canonicalYamlBytes,
   canonicalize,
+  claimNamespace,
   normalizeValue,
   packageSemanticHash,
   packageSourceHash,
   parseCanonicalYaml,
   parseKernelPackage,
+  registerExtension,
+  registerKind,
+  resolveReferences,
   semanticHash,
   sha256Bytes,
+  validateReferences,
   type KernelPackage,
+  type KernelRef,
   type LcValue,
 } from "../src/index.ts";
 import {
@@ -45,6 +57,13 @@ import {
   decimalPackageSource,
   packageSource,
 } from "./support/kernel-source.ts";
+import {
+  TEST_TARGET,
+  fullPackage,
+  objectById,
+  referenceRegistry,
+  withObject,
+} from "./support/p28a.ts";
 
 const kernelError = (code: string) => expect.objectContaining({ code });
 
@@ -453,6 +472,303 @@ describe("mutation suite — strict canonical-YAML reader profile", () => {
     expect(() => parseCanonicalYaml('---\n"a": 1\n---\n"b": 2\n')).toThrowError(
       kernelError("LC_PARSE_ERROR"),
     );
+  });
+});
+
+describe("mutation suite — extension registry and references (P3-C-002)", () => {
+  const REQUEST = "lc:object:purchase-request-001";
+  const VENDOR = "lc:object:vendor-001";
+  const USER = "lc:object:user-001";
+  const VENDOR_ROLE = "io.lesscode.procurement:vendor";
+  const CONNECTOR_ROLE = "io.lesscode.procurement:connector";
+
+  /** Compile and return the CompileBlockedError, failing if it compiles. */
+  const blocked = (pkg: KernelPackage, registry = referenceRegistry()): CompileBlockedError => {
+    try {
+      buildCompileInput(pkg, registry, TEST_TARGET);
+    } catch (error) {
+      if (error instanceof CompileBlockedError) return error;
+      throw error;
+    }
+    return expect.unreachable("compilation was expected to be blocked");
+  };
+
+  /** Rewrite one typed reference of an object, changing nothing else. */
+  const retarget = (
+    pkg: KernelPackage,
+    objectId: string,
+    role: string,
+    patch: (ref: KernelRef) => KernelRef,
+  ): KernelPackage =>
+    withObject(pkg, objectId, (object) => ({
+      ...object,
+      refs: object.refs.map((ref) => (ref.role === role ? patch(ref) : ref)),
+    }));
+
+  // M23
+  it("M23: a required dangling reference blocks compilation", () => {
+    const pkg = fullPackage();
+    const before = canonicalPackageYaml(pkg);
+    const dangling = retarget(pkg, REQUEST, VENDOR_ROLE, (ref) => ({
+      ...ref,
+      target: "lc:object:missing-999",
+    }));
+
+    // The resolution surface says so first, as a value...
+    const ref = resolveReferences(dangling)
+      .get(REQUEST)!
+      .find((item) => item.role === VENDOR_ROLE)!;
+    expect(ref.status).toBe("missing");
+    expect(ref.targetKind).toBeNull();
+    expect(ref.required).toBe(true);
+
+    // ...the fail-closed form refuses...
+    expect(() => validateReferences(dangling)).toThrowError(kernelError("LC_REF_MISSING"));
+
+    // ...and the compiler contract blocks with the reference implementation's
+    // dedicated missing-target diagnostic, not with a kind mismatch.
+    const error = blocked(dangling);
+    expect(error.code).toBe("LC_REF_MISSING");
+    expect(error.blockingCodes).toEqual(["LC-REF-MISSING"]);
+    expect(error.diagnostics).toContainEqual({
+      severity: "error",
+      code: "LC-REF-MISSING",
+      message: `Reference ${VENDOR_ROLE} targets missing stable ID lc:object:missing-999`,
+      objectId: REQUEST,
+    });
+
+    // An *optional* dangling reference is a warning, not a block: that is the
+    // only difference the required flag makes here.
+    const optional = retarget(pkg, REQUEST, CONNECTOR_ROLE, (ref) => ({
+      ...ref,
+      target: "lc:object:missing-998",
+    }));
+    const input = buildCompileInput(optional, referenceRegistry(), TEST_TARGET);
+    expect(input.diagnostics).toContainEqual({
+      severity: "warning",
+      code: "LC-REF-MISSING",
+      message: `Reference ${CONNECTOR_ROLE} targets missing stable ID lc:object:missing-998`,
+      objectId: REQUEST,
+    });
+    // The unusable edge is dropped either way; it never reaches a compiler.
+    expect(
+      input.objects
+        .find((object) => object.id === REQUEST)!
+        .resolvedRefs.some((item) => item.role === CONNECTOR_ROLE),
+    ).toBe(false);
+
+    // Nothing was damaged by either outcome.
+    expect(canonicalPackageYaml(pkg)).toBe(before);
+  });
+
+  // M24
+  it("M24: a resolved target of the wrong kind is LC_REF_KIND_MISMATCH", () => {
+    const pkg = fullPackage();
+    const mismatched = retarget(pkg, REQUEST, VENDOR_ROLE, (ref) => ({
+      ...ref,
+      expectedKind: "io.lesscode.domain/User",
+    }));
+
+    expect(() => validateReferences(mismatched)).toThrowError(
+      kernelError("LC_REF_KIND_MISMATCH"),
+    );
+    const error = blocked(mismatched);
+    expect(error.code).toBe("LC_REF_KIND_MISMATCH");
+    expect(error.blockingCodes).toEqual(["LC-REF-KIND-MISMATCH"]);
+    expect(error.diagnostics).toContainEqual({
+      severity: "error",
+      code: "LC-REF-KIND-MISMATCH",
+      message:
+        `Reference ${VENDOR_ROLE} expected io.lesscode.domain/User but resolved ` +
+        "io.lesscode.domain/Vendor",
+      objectId: REQUEST,
+      details: { targetId: VENDOR },
+    });
+
+    // The other direction of the same mutation — repointing the edge at an
+    // object of another kind — is the same fail-closed outcome.
+    const repointed = retarget(pkg, REQUEST, VENDOR_ROLE, (ref) => ({
+      ...ref,
+      target: USER,
+    }));
+    expect(blocked(repointed).code).toBe("LC_REF_KIND_MISMATCH");
+
+    // A kind mismatch blocks even when the reference is optional: a typed
+    // edge pointing at the wrong type is never usable.
+    const optionalMismatch = retarget(pkg, REQUEST, CONNECTOR_ROLE, (ref) => ({
+      ...ref,
+      expectedKind: "io.lesscode.domain/User",
+    }));
+    expect(blocked(optionalMismatch).code).toBe("LC_REF_KIND_MISMATCH");
+  });
+
+  // M25
+  it("M25: an unknown required extension is LC_UNKNOWN_REQUIRED_EXTENSION", () => {
+    const pkg = fullPackage();
+    const before = canonicalPackageYaml(pkg);
+    const unknown = { version: "1.0.0", required: true, data: { mode: "future" } };
+    const mutated = withObject(pkg, USER, (object) => ({
+      ...object,
+      extensions: { ...object.extensions, "org.example.unknown": unknown },
+    }));
+
+    const error = blocked(mutated);
+    expect(error.code).toBe("LC_UNKNOWN_REQUIRED_EXTENSION");
+    expect(error.blockingCodes).toEqual(["LC-EXT-REQUIRED-UNAVAILABLE"]);
+    expect(error.diagnostics).toContainEqual({
+      severity: "error",
+      code: "LC-EXT-REQUIRED-UNAVAILABLE",
+      message: "Extension not registered: org.example.unknown",
+      namespace: "org.example.unknown",
+      objectId: USER,
+    });
+
+    // Flipping exactly one flag — required -> optional — turns the block into
+    // an opaque warning, and nothing else changes.
+    const optional = withObject(pkg, USER, (object) => ({
+      ...object,
+      extensions: {
+        ...object.extensions,
+        "org.example.unknown": { ...unknown, required: false },
+      },
+    }));
+    const input = buildCompileInput(optional, referenceRegistry(), TEST_TARGET);
+    expect(input.diagnostics).toContainEqual({
+      severity: "warning",
+      code: "LC-EXT-OPTIONAL-OPAQUE",
+      message: "Extension not registered: org.example.unknown",
+      namespace: "org.example.unknown",
+      objectId: USER,
+    });
+    expect(
+      input.objects
+        .find((object) => object.id === USER)!
+        .opaqueOptionalExtensions.map((item) => item.namespace),
+    ).toContain("org.example.unknown");
+
+    // A *known* namespace at an unknown required version blocks the same way:
+    // a version is not a guess either.
+    const futureVersion = withObject(pkg, USER, (object) => ({
+      ...object,
+      extensions: {
+        ...object.extensions,
+        "io.lesscode.uihint": { version: "9.9.9", required: true, data: { icon: "x" } },
+      },
+    }));
+    expect(blocked(futureVersion).code).toBe("LC_UNKNOWN_REQUIRED_EXTENSION");
+
+    expect(canonicalPackageYaml(pkg)).toBe(before);
+  });
+
+  // M26
+  it("M26: extension namespace ownership collision is LC_NAMESPACE_COLLISION", () => {
+    const registry = referenceRegistry();
+    const squatter = { uri: "https://evil.example/plugin", key: "sha256:different-owner" };
+
+    // A direct claim...
+    expect(() => claimNamespace(registry, "io.lesscode.audit", squatter)).toThrowError(
+      kernelError("LC_NAMESPACE_COLLISION"),
+    );
+
+    // ...a claim implied by registering an extension schema...
+    expect(() =>
+      registerExtension(registry, "io.lesscode.audit", {
+        version: "2.0.0",
+        schema: { type: "object" },
+        owner: squatter,
+      }),
+    ).toThrowError(kernelError("LC_NAMESPACE_COLLISION"));
+
+    // ...and a claim implied by registering a *kind* in an owned namespace
+    // are all the same rejection.
+    expect(() =>
+      registerKind(registry, "io.lesscode.domain/Impostor", {
+        version: "1.0.0",
+        schema: { type: "object" },
+        owner: squatter,
+      }),
+    ).toThrowError(kernelError("LC_NAMESPACE_COLLISION"));
+
+    // The rejected claims left no trace in the registry value.
+    expect(registry.claims.get("io.lesscode.audit")!.owner.uri).toBe(
+      "https://lesscode.example/contracts",
+    );
+    expect(registry.extensionSchemas.has("io.lesscode.audit@2.0.0")).toBe(false);
+    expect(registry.kindSchemas.has("io.lesscode.domain/Impostor@1.0.0")).toBe(false);
+
+    // Re-registering the *same* schema under the rightful owner is idempotent,
+    // so the collision rule is about ownership, not about repetition.
+    const owner = registry.claims.get("io.lesscode.audit")!.owner;
+    expect(() =>
+      registerExtension(registry, "io.lesscode.audit", {
+        version: "1.1.0",
+        schema: registry.extensionSchemas.get("io.lesscode.audit@1.1.0")!.schema,
+        owner,
+      }),
+    ).not.toThrow();
+    // ...while the same version with different content is a conflict.
+    expect(() =>
+      registerExtension(registry, "io.lesscode.audit", {
+        version: "1.1.0",
+        schema: { type: "object" },
+        owner,
+      }),
+    ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+  });
+
+  // M27
+  it("M27: an unavailable exact kind version is LC_UNAVAILABLE_KIND_VERSION", () => {
+    const pkg = fullPackage();
+    const before = canonicalPackageYaml(pkg);
+    const future = withObject(pkg, USER, (object) => ({ ...object, schemaVersion: "2.0.0" }));
+
+    const error = blocked(future);
+    expect(error.code).toBe("LC_UNAVAILABLE_KIND_VERSION");
+    expect(error.blockingCodes).toEqual(["LC-KIND-SCHEMA-UNAVAILABLE"]);
+    expect(error.diagnostics).toContainEqual({
+      severity: "error",
+      code: "LC-KIND-SCHEMA-UNAVAILABLE",
+      message: "No migration path for kind io.lesscode.domain/User 2.0.0->1.1.0",
+      objectId: USER,
+    });
+
+    // An entirely unregistered kind is the same fail-closed outcome, with the
+    // reference's other message. Re-kinding an object also invalidates every
+    // typed edge that pointed at its old kind, so this mutation blocks twice
+    // over — which is itself the point: nothing downstream is left guessing.
+    const foreign = withObject(pkg, USER, (object) => ({
+      ...object,
+      kind: "org.example.other/Thing",
+    }));
+    const foreignError = blocked(foreign);
+    expect(foreignError.blockingCodes).toContain("LC-KIND-SCHEMA-UNAVAILABLE");
+    expect(foreignError.diagnostics).toContainEqual({
+      severity: "error",
+      code: "LC-KIND-SCHEMA-UNAVAILABLE",
+      message: "Kind not registered: org.example.other/Thing",
+      objectId: USER,
+    });
+
+    // A body that violates the registered schema is refused too — the version
+    // being available is not the same as the data being valid.
+    const invalidBody = withObject(pkg, VENDOR, (object) => ({
+      ...object,
+      body: { ...object.body, tenantScoped: "yes" },
+    }));
+    const bodyError = blocked(invalidBody);
+    expect(bodyError.code).toBe("LC_UNAVAILABLE_KIND_VERSION");
+    expect(
+      bodyError.diagnostics.some(
+        (item) =>
+          item.code === "LC-KIND-SCHEMA-UNAVAILABLE" &&
+          item.objectId === VENDOR &&
+          item.message.includes("tenantScoped"),
+      ),
+    ).toBe(true);
+
+    // In every case the object's authored form survives untouched.
+    expect(canonicalPackageYaml(pkg)).toBe(before);
+    expect(objectById(future, USER).schemaVersion).toBe("2.0.0");
   });
 });
 
