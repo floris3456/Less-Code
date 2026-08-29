@@ -1,0 +1,135 @@
+{
+  "command": "PYTHONPATH=src python tests/run_tests.py",
+  "elapsedSeconds": 0.455906,
+  "errors": 0,
+  "failed": 0,
+  "passed": 20,
+  "platform": "Linux-6.18.35-x86_64-with-glibc2.41",
+  "python": "3.13.5 (main, Jul 15 2026, 20:25:40) [GCC 14.2.0]",
+  "records": [
+    {
+      "detail": null,
+      "durationSeconds": 0.030355,
+      "status": "PASS",
+      "test": "test_01_deterministic_parse_serialize_round_trip (test_ir_kernel.IRKernelContractTests.test_01_deterministic_parse_serialize_round_trip)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.025073,
+      "status": "PASS",
+      "test": "test_02_semantic_hash_ignores_comments_and_formatting (test_ir_kernel.IRKernelContractTests.test_02_semantic_hash_ignores_comments_and_formatting)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.022857,
+      "status": "PASS",
+      "test": "test_03_object_and_ref_source_reorder_is_hash_stable (test_ir_kernel.IRKernelContractTests.test_03_object_and_ref_source_reorder_is_hash_stable)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.011828,
+      "status": "PASS",
+      "test": "test_04_rename_preserves_id_and_changes_semantic_hash (test_ir_kernel.IRKernelContractTests.test_04_rename_preserves_id_and_changes_semantic_hash)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.01196,
+      "status": "PASS",
+      "test": "test_05_reparent_preserves_id (test_ir_kernel.IRKernelContractTests.test_05_reparent_preserves_id)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.033082,
+      "status": "PASS",
+      "test": "test_06_file_move_preserves_identity_and_semantic_hash (test_ir_kernel.IRKernelContractTests.test_06_file_move_preserves_identity_and_semantic_hash)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.025777,
+      "status": "PASS",
+      "test": "test_07_typed_references_resolve_by_id_after_rename (test_ir_kernel.IRKernelContractTests.test_07_typed_references_resolve_by_id_after_rename)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.019103,
+      "status": "PASS",
+      "test": "test_08_typed_reference_kind_mismatch_blocks_compile (test_ir_kernel.IRKernelContractTests.test_08_typed_reference_kind_mismatch_blocks_compile)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.023372,
+      "status": "PASS",
+      "test": "test_09_unknown_extension_is_preserved_losslessly (test_ir_kernel.IRKernelContractTests.test_09_unknown_extension_is_preserved_losslessly)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.010029,
+      "status": "PASS",
+      "test": "test_10_namespace_collision_is_rejected (test_ir_kernel.IRKernelContractTests.test_10_namespace_collision_is_rejected)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.03313,
+      "status": "PASS",
+      "test": "test_11_old_reader_new_writer_optional_extension_is_opaque (test_ir_kernel.IRKernelContractTests.test_11_old_reader_new_writer_optional_extension_is_opaque)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.040915,
+      "status": "PASS",
+      "test": "test_12_old_reader_new_writer_required_extension_blocks (test_ir_kernel.IRKernelContractTests.test_12_old_reader_new_writer_required_extension_blocks)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.032329,
+      "status": "PASS",
+      "test": "test_13_new_reader_old_writer_kind_is_migrated (test_ir_kernel.IRKernelContractTests.test_13_new_reader_old_writer_kind_is_migrated)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.030099,
+      "status": "PASS",
+      "test": "test_14_plugin_uninstall_fails_safely_and_keeps_ir (test_ir_kernel.IRKernelContractTests.test_14_plugin_uninstall_fails_safely_and_keeps_ir)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.010378,
+      "status": "PASS",
+      "test": "test_15_extension_migration_is_versioned_and_idempotent (test_ir_kernel.IRKernelContractTests.test_15_extension_migration_is_versioned_and_idempotent)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.037564,
+      "status": "PASS",
+      "test": "test_16_unavailable_kind_version_is_preserved_but_blocks (test_ir_kernel.IRKernelContractTests.test_16_unavailable_kind_version_is_preserved_but_blocks)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.01155,
+      "status": "PASS",
+      "test": "test_17_scaled_decimal_round_trip_is_exact (test_ir_kernel.IRKernelContractTests.test_17_scaled_decimal_round_trip_is_exact)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.010138,
+      "status": "PASS",
+      "test": "test_18_raw_float_is_rejected (test_ir_kernel.IRKernelContractTests.test_18_raw_float_is_rejected)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.025074,
+      "status": "PASS",
+      "test": "test_19_compiler_contract_is_normalized_not_raw_source (test_ir_kernel.IRKernelContractTests.test_19_compiler_contract_is_normalized_not_raw_source)"
+    },
+    {
+      "detail": null,
+      "durationSeconds": 0.010064,
+      "status": "PASS",
+      "test": "test_20_shared_fixture_covers_required_domains_and_secretref (test_ir_kernel.IRKernelContractTests.test_20_shared_fixture_covers_required_domains_and_secretref)"
+    }
+  ],
+  "skipped": 0,
+  "startedUtc": "2026-08-17T17:44:47Z",
+  "successful": true,
+  "testsRun": 20
+}

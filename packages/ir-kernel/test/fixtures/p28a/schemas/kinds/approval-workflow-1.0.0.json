@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "steps": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 2,
+      "type": "array"
+    },
+    "threshold": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "$type": {
+          "const": "lc.decimal"
+        },
+        "coefficient": {
+          "type": "string"
+        },
+        "scale": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "$type",
+        "coefficient",
+        "scale"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "steps",
+    "threshold"
+  ],
+  "type": "object"
+}

@@ -1,0 +1,13 @@
+---
+"body":
+  "connectorType": "https-json"
+  "endpoint": "https://vendor.example.invalid/api"
+  "secretRef": "secretref:vendor-registry-api"
+"extensions": {}
+"id": "lc:object:vendor-connector-001"
+"kind": "io.lesscode.integration/SecretRefConnector"
+"lifecycle": "active"
+"module": "lc:module:integrations"
+"name": "Vendor Registry Connector"
+"refs": []
+"schemaVersion": "1.0.0"

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "fields": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tenantScoped": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "fields",
+    "tenantScoped"
+  ],
+  "type": "object"
+}

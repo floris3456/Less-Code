@@ -1,0 +1,11 @@
+{
+  "canonicalProfile": "LC-C14N-1",
+  "packageSemanticHash": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+  "packageSourceHash": "sha256:8ca9afdc02c30fe6d79c35cfb337c1a1d8020275e684fa062654ce120b8e9244",
+  "reorderStable": true,
+  "reorderedSemanticHash": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+  "reorderedSourceHash": "sha256:8ca9afdc02c30fe6d79c35cfb337c1a1d8020275e684fa062654ce120b8e9244",
+  "roundTripSemanticHash": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+  "roundTripSourceHash": "sha256:8ca9afdc02c30fe6d79c35cfb337c1a1d8020275e684fa062654ce120b8e9244",
+  "roundTripStable": true
+}

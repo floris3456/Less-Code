@@ -1,0 +1,6 @@
+{
+  "python": "3.13.5",
+  "platform": "Linux-6.18.35-x86_64-with-glibc2.41",
+  "PyYAML": "6.0.3",
+  "jsonschema": "4.26.0"
+}

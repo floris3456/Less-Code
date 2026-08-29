@@ -1,0 +1,48 @@
+{
+  "$id": "https://lesscode.example/schemas/compiler-input-1.0.0.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "canonicalProfile": {
+      "const": "LC-C14N-1"
+    },
+    "contractVersion": {
+      "const": "1.0.0"
+    },
+    "diagnostics": {
+      "type": "array"
+    },
+    "objects": {
+      "type": "array"
+    },
+    "opaqueOptionalPackageExtensions": {
+      "type": "array"
+    },
+    "package": {
+      "type": "object"
+    },
+    "packageSemanticHash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "packageSourceHash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "target": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "contractVersion",
+    "canonicalProfile",
+    "package",
+    "objects",
+    "packageSemanticHash",
+    "packageSourceHash",
+    "opaqueOptionalPackageExtensions",
+    "target",
+    "diagnostics"
+  ],
+  "type": "object"
+}

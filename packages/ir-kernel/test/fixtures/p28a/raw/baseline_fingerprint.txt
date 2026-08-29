@@ -1,0 +1,6 @@
+Baseline: Less_Code_Research_Phase_02_Architecture_Master_Source_Safe_2026-08-17.xlsx
+SHA-256: 6c3a4d1e2dd31785433fb0342a017ce1d004fc4d97bf2e4ec76667dff11e5e89
+Decisions: 36 P2-DD-001..P2-DD-036 exact=True
+Questions: 15 P2-AQ-001..P2-AQ-015 exact=True
+Dependencies: 70 P2-DEP-001..P2-DEP-070 exact=True
+Fingerprint PASS: True

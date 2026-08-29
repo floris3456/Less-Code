@@ -1,0 +1,173 @@
+{
+  "$defs": {
+    "extensionEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "type": "object"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "version": {
+          "$ref": "#/$defs/semver"
+        }
+      },
+      "required": [
+        "version",
+        "required",
+        "data"
+      ],
+      "type": "object"
+    },
+    "extensions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/extensionEnvelope"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/namespace"
+      },
+      "type": "object"
+    },
+    "namespace": {
+      "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z0-9-]+)+$",
+      "type": "string"
+    },
+    "object": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "object"
+        },
+        "extensions": {
+          "$ref": "#/$defs/extensions"
+        },
+        "id": {
+          "$ref": "#/$defs/stableId"
+        },
+        "kind": {
+          "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z0-9-]+)+/[A-Za-z][A-Za-z0-9]*$",
+          "type": "string"
+        },
+        "lifecycle": {
+          "enum": [
+            "active",
+            "deprecated",
+            "removed"
+          ]
+        },
+        "module": {
+          "$ref": "#/$defs/stableId"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "refs": {
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "$ref": "#/$defs/semver"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "schemaVersion",
+        "name",
+        "module",
+        "lifecycle",
+        "refs",
+        "body",
+        "extensions"
+      ],
+      "type": "object"
+    },
+    "package": {
+      "additionalProperties": false,
+      "properties": {
+        "extensions": {
+          "$ref": "#/$defs/extensions"
+        },
+        "id": {
+          "$ref": "#/$defs/stableId"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "version": {
+          "$ref": "#/$defs/semver"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "extensions"
+      ],
+      "type": "object"
+    },
+    "ref": {
+      "additionalProperties": false,
+      "properties": {
+        "expectedKind": {
+          "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z0-9-]+)+/[A-Za-z][A-Za-z0-9]*$",
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "role": {
+          "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z0-9-]+)+:[A-Za-z][A-Za-z0-9]*$",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/stableId"
+        }
+      },
+      "required": [
+        "role",
+        "target",
+        "expectedKind",
+        "required"
+      ],
+      "type": "object"
+    },
+    "semver": {
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+      "type": "string"
+    },
+    "stableId": {
+      "pattern": "^lc:[a-z][a-z0-9-]*:[A-Za-z0-9._:-]+$",
+      "type": "string"
+    }
+  },
+  "$id": "https://lesscode.example/schemas/kernel-envelope-1.0.0.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "irVersion": {
+      "const": "1.0.0"
+    },
+    "objects": {
+      "items": {
+        "$ref": "#/$defs/object"
+      },
+      "type": "array"
+    },
+    "package": {
+      "$ref": "#/$defs/package"
+    }
+  },
+  "required": [
+    "irVersion",
+    "package",
+    "objects"
+  ],
+  "title": "Less Code stable IR kernel envelope 1.0.0",
+  "type": "object"
+}

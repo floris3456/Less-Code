@@ -1,0 +1,21 @@
+---
+"body":
+  "amountType": "lc.decimal"
+  "fields":
+  - "id"
+  - "description"
+  - "quantity"
+  - "unitPrice"
+  - "amount"
+"extensions": {}
+"id": "lc:object:line-item-001"
+"kind": "io.lesscode.domain/LineItem"
+"lifecycle": "active"
+"module": "lc:module:procurement"
+"name": "LineItem"
+"refs":
+- "expectedKind": "io.lesscode.domain/Vendor"
+  "required": true
+  "role": "io.lesscode.procurement:vendor"
+  "target": "lc:object:vendor-001"
+"schemaVersion": "1.0.0"

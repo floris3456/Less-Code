@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "authentication": {
+      "enum": [
+        "password",
+        "federated",
+        "external"
+      ]
+    },
+    "fields": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tenantScoped": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "fields",
+    "tenantScoped",
+    "authentication"
+  ],
+  "type": "object"
+}

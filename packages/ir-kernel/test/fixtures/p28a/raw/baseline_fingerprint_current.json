@@ -1,0 +1,24 @@
+{
+  "baseline_file": "Less_Code_Research_Phase_02_Architecture_Master_Source_Safe_2026-08-17.xlsx",
+  "drive_file_id": "1z3e3xFK9a6DJ_EEtWwmNqDFo-U3s5oWu",
+  "sha256_expected": "6c3a4d1e2dd31785433fb0342a017ce1d004fc4d97bf2e4ec76667dff11e5e89",
+  "sha256_observed": "6c3a4d1e2dd31785433fb0342a017ce1d004fc4d97bf2e4ec76667dff11e5e89",
+  "fingerprint": {
+    "decisions": {
+      "expected": 36,
+      "observed": 36,
+      "range": "Phase 2 Design Decisions!A8:A43"
+    },
+    "questions": {
+      "expected": 15,
+      "observed": 15,
+      "range": "Remaining Architecture Questions!A5:A19"
+    },
+    "dependencies": {
+      "expected": 70,
+      "observed": 70,
+      "range": "Cross-Branch Dependencies!A5:A74"
+    }
+  },
+  "status": "PASS"
+}

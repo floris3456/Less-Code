@@ -1,0 +1,22 @@
+---
+"body":
+  "fields":
+  - "id"
+  - "tenantId"
+  - "email"
+  - "displayName"
+  "tenantScoped": true
+"extensions":
+  "io.lesscode.uihint":
+    "data":
+      "group": "Identity"
+      "icon": "user"
+    "required": false
+    "version": "1.0.0"
+"id": "lc:object:user-001"
+"kind": "io.lesscode.domain/User"
+"lifecycle": "active"
+"module": "lc:module:identity"
+"name": "User"
+"refs": []
+"schemaVersion": "1.0.0"

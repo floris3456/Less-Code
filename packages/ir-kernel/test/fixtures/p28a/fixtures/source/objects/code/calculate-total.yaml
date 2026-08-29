@@ -1,0 +1,17 @@
+---
+"body":
+  "entrypoint": "calculate_total"
+  "language": "python"
+  "source": "def calculate_total(lines):\n    return sum(line['amount'] for line in lines)\n"
+"extensions": {}
+"id": "lc:object:total-calculation-001"
+"kind": "io.lesscode.code/CalculationTask"
+"lifecycle": "active"
+"module": "lc:module:automation"
+"name": "Calculate Request Total"
+"refs":
+- "expectedKind": "io.lesscode.domain/LineItem"
+  "required": true
+  "role": "io.lesscode.code:lineItemType"
+  "target": "lc:object:line-item-001"
+"schemaVersion": "1.0.0"

@@ -1,0 +1,461 @@
+{
+  "canonicalProfile": "LC-C14N-1",
+  "contractVersion": "1.0.0",
+  "diagnostics": [
+    {
+      "code": "LC-EXT-MIGRATED",
+      "details": {
+        "migrations": [
+          "io.lesscode.audit/1.0.0-to-1.1.0"
+        ]
+      },
+      "message": "Extension io.lesscode.audit migrated 1.0.0->1.1.0",
+      "namespace": "io.lesscode.audit",
+      "severity": "info"
+    },
+    {
+      "code": "LC-EXT-MIGRATED",
+      "details": {
+        "migrations": [
+          "io.lesscode.audit/1.0.0-to-1.1.0"
+        ]
+      },
+      "message": "Extension io.lesscode.audit migrated 1.0.0->1.1.0",
+      "namespace": "io.lesscode.audit",
+      "objectId": "lc:object:approval-workflow-001",
+      "severity": "info"
+    },
+    {
+      "code": "LC-EXT-OPTIONAL-OPAQUE",
+      "message": "Extension not registered: com.acme.future",
+      "namespace": "com.acme.future",
+      "objectId": "lc:object:collaborative-note-001",
+      "severity": "warning"
+    },
+    {
+      "code": "LC-EXT-MIGRATED",
+      "details": {
+        "migrations": [
+          "io.lesscode.audit/1.0.0-to-1.1.0"
+        ]
+      },
+      "message": "Extension io.lesscode.audit migrated 1.0.0->1.1.0",
+      "namespace": "io.lesscode.audit",
+      "objectId": "lc:object:purchase-request-001",
+      "severity": "info"
+    },
+    {
+      "code": "LC-EXT-MIGRATED",
+      "details": {
+        "migrations": [
+          "io.lesscode.audit/1.0.0-to-1.1.0"
+        ]
+      },
+      "message": "Extension io.lesscode.audit migrated 1.0.0->1.1.0",
+      "namespace": "io.lesscode.audit",
+      "objectId": "lc:object:vendor-001",
+      "severity": "info"
+    }
+  ],
+  "objects": [
+    {
+      "appliedMigrations": [],
+      "body": {
+        "states": [
+          "pending",
+          "approved",
+          "rejected"
+        ]
+      },
+      "extensions": {},
+      "id": "lc:object:approval-001",
+      "kind": "io.lesscode.domain/Approval",
+      "lifecycle": "active",
+      "module": "lc:module:governance",
+      "name": "Approval",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [
+        {
+          "required": true,
+          "role": "io.lesscode.approval:approver",
+          "targetId": "lc:object:user-001",
+          "targetKind": "io.lesscode.domain/User"
+        }
+      ],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:9695d326ce43ad8edc5240ab53b155cb846b7385e05f518a83516188f5838183",
+      "sourceHash": "sha256:72691150468d440a5e5536a349a0c9ff51d2274389230e976b3135b86e1da15e"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "steps": [
+          "submit",
+          "managerApproval",
+          "financeApproval",
+          "complete"
+        ],
+        "threshold": {
+          "$type": "lc.decimal",
+          "coefficient": "100000",
+          "scale": 2
+        }
+      },
+      "extensions": {
+        "io.lesscode.audit": {
+          "data": {
+            "eventMode": "changes",
+            "retention": {
+              "days": 730
+            }
+          },
+          "required": true,
+          "version": "1.1.0"
+        }
+      },
+      "id": "lc:object:approval-workflow-001",
+      "kind": "io.lesscode.workflow/ApprovalWorkflow",
+      "lifecycle": "active",
+      "module": "lc:module:automation",
+      "name": "Amount-Dependent Approval",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [
+        {
+          "required": true,
+          "role": "io.lesscode.workflow:approvalEntity",
+          "targetId": "lc:object:approval-001",
+          "targetKind": "io.lesscode.domain/Approval"
+        },
+        {
+          "required": true,
+          "role": "io.lesscode.workflow:calculationTask",
+          "targetId": "lc:object:total-calculation-001",
+          "targetKind": "io.lesscode.code/CalculationTask"
+        }
+      ],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:842f0ec48c004470c90e703e34ee1e425ed0493756eaa9d1b47c4436b9bd7ab6",
+      "sourceHash": "sha256:65d47c7bebb3aedc009b38e6302c6605512ff17cadcb6f2bc53d5db7b29e97d9"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "documentType": "text",
+        "initialText": "Discuss exceptional purchase context here."
+      },
+      "extensions": {},
+      "id": "lc:object:collaborative-note-001",
+      "kind": "io.lesscode.collab/TextNote",
+      "lifecycle": "active",
+      "module": "lc:module:collaboration",
+      "name": "Reviewer Note",
+      "opaqueOptionalExtensions": [
+        {
+          "namespace": "com.acme.future",
+          "required": false,
+          "semanticHash": "sha256:f92b54698d7a4fd9c7c1bfff2406d1b2799caeff1048b7cf3d95560513c7cb44",
+          "version": "9.4.0"
+        }
+      ],
+      "resolvedRefs": [
+        {
+          "required": true,
+          "role": "io.lesscode.collab:attachedTo",
+          "targetId": "lc:object:purchase-request-001",
+          "targetKind": "io.lesscode.domain/PurchaseRequest"
+        }
+      ],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:90325d377f718ac658f08ce8ed58213f9f7235d3b1cfe138e7adc2782c2efcca",
+      "sourceHash": "sha256:79efe987acaa965b6086482ad3dde9da7e265762e280335e2011f6acd914ec6d"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "amountType": "lc.decimal",
+        "fields": [
+          "id",
+          "description",
+          "quantity",
+          "unitPrice",
+          "amount"
+        ]
+      },
+      "extensions": {},
+      "id": "lc:object:line-item-001",
+      "kind": "io.lesscode.domain/LineItem",
+      "lifecycle": "active",
+      "module": "lc:module:procurement",
+      "name": "LineItem",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [
+        {
+          "required": true,
+          "role": "io.lesscode.procurement:vendor",
+          "targetId": "lc:object:vendor-001",
+          "targetKind": "io.lesscode.domain/Vendor"
+        }
+      ],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:e5e42ad65e0535c1b1e785d3ff9cae8dbb5f615ba3a052d6f7a068bd004106e5",
+      "sourceHash": "sha256:07b41d4d606811687f3e23de08a0c5b60a3f94bed2c70c539d24672593f06861"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "currency": "USD",
+        "fields": [
+          "id",
+          "tenantId",
+          "requesterId",
+          "vendorId",
+          "lineItems",
+          "amount",
+          "status"
+        ],
+        "orderedSections": [
+          "header",
+          "lineItems",
+          "approval",
+          "note"
+        ]
+      },
+      "extensions": {
+        "io.lesscode.audit": {
+          "data": {
+            "eventMode": "changes",
+            "retention": {
+              "days": 2555
+            }
+          },
+          "required": true,
+          "version": "1.1.0"
+        },
+        "io.lesscode.uihint": {
+          "data": {
+            "group": "Procurement",
+            "icon": "shopping-cart"
+          },
+          "required": false,
+          "version": "1.0.0"
+        }
+      },
+      "id": "lc:object:purchase-request-001",
+      "kind": "io.lesscode.domain/PurchaseRequest",
+      "lifecycle": "active",
+      "module": "lc:module:procurement",
+      "name": "PurchaseRequest",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [
+        {
+          "required": true,
+          "role": "io.lesscode.procurement:approval",
+          "targetId": "lc:object:approval-001",
+          "targetKind": "io.lesscode.domain/Approval"
+        },
+        {
+          "required": false,
+          "role": "io.lesscode.procurement:connector",
+          "targetId": "lc:object:vendor-connector-001",
+          "targetKind": "io.lesscode.integration/SecretRefConnector"
+        },
+        {
+          "required": true,
+          "role": "io.lesscode.procurement:lineItem",
+          "targetId": "lc:object:line-item-001",
+          "targetKind": "io.lesscode.domain/LineItem"
+        },
+        {
+          "required": true,
+          "role": "io.lesscode.procurement:policy",
+          "targetId": "lc:object:tenant-policy-001",
+          "targetKind": "io.lesscode.policy/TenantPolicy"
+        },
+        {
+          "required": true,
+          "role": "io.lesscode.procurement:requester",
+          "targetId": "lc:object:user-001",
+          "targetKind": "io.lesscode.domain/User"
+        },
+        {
+          "required": true,
+          "role": "io.lesscode.procurement:vendor",
+          "targetId": "lc:object:vendor-001",
+          "targetKind": "io.lesscode.domain/Vendor"
+        },
+        {
+          "required": true,
+          "role": "io.lesscode.procurement:workflow",
+          "targetId": "lc:object:approval-workflow-001",
+          "targetKind": "io.lesscode.workflow/ApprovalWorkflow"
+        }
+      ],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:27e903b0a41320b972505d915568329f295013164594bd23d60928487bbfa0aa",
+      "sourceHash": "sha256:03f5eb08701e53abbf33e6db6a94f38f1a601c73ffb0a5aaa696c66a517db21a"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "expression": "record.tenantId == principal.tenantId",
+        "scope": "tenant"
+      },
+      "extensions": {},
+      "id": "lc:object:tenant-policy-001",
+      "kind": "io.lesscode.policy/TenantPolicy",
+      "lifecycle": "active",
+      "module": "lc:module:governance",
+      "name": "Tenant Purchase Policy",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [
+        {
+          "required": true,
+          "role": "io.lesscode.policy:subject",
+          "targetId": "lc:object:purchase-request-001",
+          "targetKind": "io.lesscode.domain/PurchaseRequest"
+        }
+      ],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:cbca17fce4a3575de5b9ad580948fabc84445c224765f3c8b060d33a40051f5d",
+      "sourceHash": "sha256:29bfb8ca06a489fc67b140b121b92d354b5777f0052c6dee6a93553a9f4b7776"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "entrypoint": "calculate_total",
+        "language": "python",
+        "source": "def calculate_total(lines):\n    return sum(line['amount'] for line in lines)\n"
+      },
+      "extensions": {},
+      "id": "lc:object:total-calculation-001",
+      "kind": "io.lesscode.code/CalculationTask",
+      "lifecycle": "active",
+      "module": "lc:module:automation",
+      "name": "Calculate Request Total",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [
+        {
+          "required": true,
+          "role": "io.lesscode.code:lineItemType",
+          "targetId": "lc:object:line-item-001",
+          "targetKind": "io.lesscode.domain/LineItem"
+        }
+      ],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:0903c2756a0cd2e0a878f0a3f2c858e8e0bbd4a67298016043cfd0bb27e3e961",
+      "sourceHash": "sha256:d22c7aa9312b855e0929c8229aecaa14b002f5e9677899f30c98a8c06dffde67"
+    },
+    {
+      "appliedMigrations": [
+        "io.lesscode.domain.User/1.0.0-to-1.1.0"
+      ],
+      "body": {
+        "authentication": "password",
+        "fields": [
+          "id",
+          "tenantId",
+          "email",
+          "displayName"
+        ],
+        "tenantScoped": true
+      },
+      "extensions": {
+        "io.lesscode.uihint": {
+          "data": {
+            "group": "Identity",
+            "icon": "user"
+          },
+          "required": false,
+          "version": "1.0.0"
+        }
+      },
+      "id": "lc:object:user-001",
+      "kind": "io.lesscode.domain/User",
+      "lifecycle": "active",
+      "module": "lc:module:identity",
+      "name": "User",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [],
+      "schemaVersion": "1.1.0",
+      "semanticHash": "sha256:d8ce411d9c7e2c7d825f7139520159c2bb47f18b242be40c57809ff15575f4e1",
+      "sourceHash": "sha256:ce227d56abfec875754e9e1f9859f70d15727026e6843d8881bd1c8df3f33659"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "fields": [
+          "id",
+          "tenantId",
+          "legalName",
+          "taxId"
+        ],
+        "tenantScoped": true
+      },
+      "extensions": {
+        "io.lesscode.audit": {
+          "data": {
+            "eventMode": "changes",
+            "retention": {
+              "days": 365
+            }
+          },
+          "required": false,
+          "version": "1.1.0"
+        }
+      },
+      "id": "lc:object:vendor-001",
+      "kind": "io.lesscode.domain/Vendor",
+      "lifecycle": "active",
+      "module": "lc:module:procurement",
+      "name": "Vendor",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:62d8680cc3182009e2c0179ae423e9219413bd13aa26c5fbb5b313bd32236e29",
+      "sourceHash": "sha256:1eaa7b515289e23807411811cf13c446e9c3a36f0e3a70ec732fae3d728692bc"
+    },
+    {
+      "appliedMigrations": [],
+      "body": {
+        "connectorType": "https-json",
+        "endpoint": "https://vendor.example.invalid/api",
+        "secretRef": "secretref:vendor-registry-api"
+      },
+      "extensions": {},
+      "id": "lc:object:vendor-connector-001",
+      "kind": "io.lesscode.integration/SecretRefConnector",
+      "lifecycle": "active",
+      "module": "lc:module:integrations",
+      "name": "Vendor Registry Connector",
+      "opaqueOptionalExtensions": [],
+      "resolvedRefs": [],
+      "schemaVersion": "1.0.0",
+      "semanticHash": "sha256:64bc58490e1544cdaf6d1055b0643103e98ee0ac6b6e86a38a44d1985e66bc5b",
+      "sourceHash": "sha256:68049f5d04c85292310a80ecfa8b623b7db44f3813fe71a4f57af906b900fb23"
+    }
+  ],
+  "opaqueOptionalPackageExtensions": [],
+  "package": {
+    "extensions": {
+      "io.lesscode.audit": {
+        "data": {
+          "eventMode": "changes",
+          "retention": {
+            "days": 3650
+          }
+        },
+        "required": false,
+        "version": "1.1.0"
+      }
+    },
+    "id": "lc:package:purchase-approval",
+    "name": "Purchase Approval",
+    "version": "1.0.0"
+  },
+  "packageSemanticHash": "sha256:52e5f85fa4ae41d60c31908f3a1b902bcb4aafdf1e0e9fbbc31d707f32b5bb53",
+  "packageSourceHash": "sha256:8ca9afdc02c30fe6d79c35cfb337c1a1d8020275e684fa062654ce120b8e9244",
+  "target": {
+    "dialect": "neutral",
+    "name": "reference-neutral"
+  }
+}

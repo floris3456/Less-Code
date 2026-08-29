@@ -1,0 +1,38 @@
+test_01_deterministic_parse_serialize_round_trip (test_ir_kernel.IRKernelContractTests.test_01_deterministic_parse_serialize_round_trip) ... ok
+test_02_semantic_hash_ignores_comments_and_formatting (test_ir_kernel.IRKernelContractTests.test_02_semantic_hash_ignores_comments_and_formatting) ... ok
+test_03_object_and_ref_source_reorder_is_hash_stable (test_ir_kernel.IRKernelContractTests.test_03_object_and_ref_source_reorder_is_hash_stable) ... ok
+test_04_rename_preserves_id_and_changes_semantic_hash (test_ir_kernel.IRKernelContractTests.test_04_rename_preserves_id_and_changes_semantic_hash) ... ok
+test_05_reparent_preserves_id (test_ir_kernel.IRKernelContractTests.test_05_reparent_preserves_id) ... ok
+test_06_file_move_preserves_identity_and_semantic_hash (test_ir_kernel.IRKernelContractTests.test_06_file_move_preserves_identity_and_semantic_hash) ... ok
+test_07_typed_references_resolve_by_id_after_rename (test_ir_kernel.IRKernelContractTests.test_07_typed_references_resolve_by_id_after_rename) ... ok
+test_08_typed_reference_kind_mismatch_blocks_compile (test_ir_kernel.IRKernelContractTests.test_08_typed_reference_kind_mismatch_blocks_compile) ... ok
+test_09_unknown_extension_is_preserved_losslessly (test_ir_kernel.IRKernelContractTests.test_09_unknown_extension_is_preserved_losslessly) ... ok
+test_10_namespace_collision_is_rejected (test_ir_kernel.IRKernelContractTests.test_10_namespace_collision_is_rejected) ... ok
+test_11_old_reader_new_writer_optional_extension_is_opaque (test_ir_kernel.IRKernelContractTests.test_11_old_reader_new_writer_optional_extension_is_opaque) ... ok
+test_12_old_reader_new_writer_required_extension_blocks (test_ir_kernel.IRKernelContractTests.test_12_old_reader_new_writer_required_extension_blocks) ... ok
+test_13_new_reader_old_writer_kind_is_migrated (test_ir_kernel.IRKernelContractTests.test_13_new_reader_old_writer_kind_is_migrated) ... ok
+test_14_plugin_uninstall_fails_safely_and_keeps_ir (test_ir_kernel.IRKernelContractTests.test_14_plugin_uninstall_fails_safely_and_keeps_ir) ... ok
+test_15_extension_migration_is_versioned_and_idempotent (test_ir_kernel.IRKernelContractTests.test_15_extension_migration_is_versioned_and_idempotent) ... ok
+test_16_unavailable_kind_version_is_preserved_but_blocks (test_ir_kernel.IRKernelContractTests.test_16_unavailable_kind_version_is_preserved_but_blocks) ... ok
+test_17_scaled_decimal_round_trip_is_exact (test_ir_kernel.IRKernelContractTests.test_17_scaled_decimal_round_trip_is_exact) ... ok
+test_18_raw_float_is_rejected (test_ir_kernel.IRKernelContractTests.test_18_raw_float_is_rejected) ... ok
+test_19_compiler_contract_is_normalized_not_raw_source (test_ir_kernel.IRKernelContractTests.test_19_compiler_contract_is_normalized_not_raw_source) ... ok
+test_20_shared_fixture_covers_required_domains_and_secretref (test_ir_kernel.IRKernelContractTests.test_20_shared_fixture_covers_required_domains_and_secretref) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 0.467s
+
+OK
+{
+  "testsRun": 20,
+  "passed": 20,
+  "failed": 0,
+  "errors": 0,
+  "skipped": 0,
+  "successful": true,
+  "elapsedSeconds": 0.467542
+}
+{
+  "status": "ok",
+  "packageSemanticHash": "sha256:52e5f85fa4ae41d60c31908f3a1b902bcb4aafdf1e0e9fbbc31d707f32b5bb53"
+}

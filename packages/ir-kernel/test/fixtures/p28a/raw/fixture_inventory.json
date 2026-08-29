@@ -1,0 +1,68 @@
+{
+  "objectCount": 10,
+  "objects": [
+    {
+      "id": "lc:object:approval-001",
+      "kind": "io.lesscode.domain/Approval",
+      "module": "lc:module:governance",
+      "name": "Approval"
+    },
+    {
+      "id": "lc:object:approval-workflow-001",
+      "kind": "io.lesscode.workflow/ApprovalWorkflow",
+      "module": "lc:module:automation",
+      "name": "Amount-Dependent Approval"
+    },
+    {
+      "id": "lc:object:collaborative-note-001",
+      "kind": "io.lesscode.collab/TextNote",
+      "module": "lc:module:collaboration",
+      "name": "Reviewer Note"
+    },
+    {
+      "id": "lc:object:line-item-001",
+      "kind": "io.lesscode.domain/LineItem",
+      "module": "lc:module:procurement",
+      "name": "LineItem"
+    },
+    {
+      "id": "lc:object:purchase-request-001",
+      "kind": "io.lesscode.domain/PurchaseRequest",
+      "module": "lc:module:procurement",
+      "name": "PurchaseRequest"
+    },
+    {
+      "id": "lc:object:tenant-policy-001",
+      "kind": "io.lesscode.policy/TenantPolicy",
+      "module": "lc:module:governance",
+      "name": "Tenant Purchase Policy"
+    },
+    {
+      "id": "lc:object:total-calculation-001",
+      "kind": "io.lesscode.code/CalculationTask",
+      "module": "lc:module:automation",
+      "name": "Calculate Request Total"
+    },
+    {
+      "id": "lc:object:user-001",
+      "kind": "io.lesscode.domain/User",
+      "module": "lc:module:identity",
+      "name": "User"
+    },
+    {
+      "id": "lc:object:vendor-001",
+      "kind": "io.lesscode.domain/Vendor",
+      "module": "lc:module:procurement",
+      "name": "Vendor"
+    },
+    {
+      "id": "lc:object:vendor-connector-001",
+      "kind": "io.lesscode.integration/SecretRefConnector",
+      "module": "lc:module:integrations",
+      "name": "Vendor Registry Connector"
+    }
+  ],
+  "packageId": "lc:package:purchase-approval",
+  "semanticHash": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+  "sourceHash": "sha256:8ca9afdc02c30fe6d79c35cfb337c1a1d8020275e684fa062654ce120b8e9244"
+}

@@ -1,0 +1,55 @@
+{
+  "alternativesRejected": [
+    "Monolithic discriminated-union core schema"
+  ],
+  "canonicalProfile": "LC-C14N-1 with integers plus lossless typed scaled decimals; raw floats rejected.",
+  "confidence": "High",
+  "contracts": [
+    "P28-C001",
+    "P28-C002",
+    "P28-C003",
+    "P28-C004",
+    "P28-C005"
+  ],
+  "decision": "Select the minimal stable package/object envelope plus an explicit namespace/schema/migration registry. Keep all domain-specific schemas outside the kernel.",
+  "evidence": [
+    "P28-E001",
+    "P28-E002",
+    "P28-E003",
+    "P28-E004",
+    "P28-E005",
+    "P28-E006",
+    "P28-E007"
+  ],
+  "extensionRule": "Reverse-DNS namespace ownership; exact registered schema version or explicit deterministic migration; unknown optional extensions are preserved and opaque with warning; unknown required extensions and unknown kind versions are preserved but block compilation; uninstall never deletes canonical data.",
+  "phase2ChangeProposal": null,
+  "qualification": "Engineering minimality is supported by the tested fixture and failure cases, not a proof against every future cross-domain invariant. Provisional LC-JCS-1 naming is replaced by LC-C14N-1; this does not alter Phase 2 invariants.",
+  "questionId": "P2-AQ-001",
+  "selectedKernel": {
+    "object": [
+      "id",
+      "kind",
+      "schemaVersion",
+      "name",
+      "module",
+      "lifecycle",
+      "refs",
+      "body",
+      "extensions"
+    ],
+    "package": [
+      "irVersion",
+      "package.id",
+      "package.name",
+      "package.version",
+      "package.extensions",
+      "objects"
+    ]
+  },
+  "status": "CLOSED — EMPIRICALLY SUPPORTED",
+  "tests": {
+    "failed": 0,
+    "passed": 20,
+    "run": 20
+  }
+}

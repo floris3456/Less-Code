@@ -1,0 +1,54 @@
+{
+  "newReaderOldWriter": {
+    "appliedMigrations": [
+      "io.lesscode.domain.User/1.0.0-to-1.1.0"
+    ],
+    "authentication": "password",
+    "compileStatus": "SUCCESS_AFTER_MIGRATION",
+    "normalizedKindVersion": "1.1.0"
+  },
+  "oldReaderNewWriterKind": {
+    "compileStatus": "BLOCKED_SAFE",
+    "diagnostics": [
+      {
+        "code": "LC-KIND-SCHEMA-UNAVAILABLE",
+        "message": "No migration path for kind io.lesscode.domain/User 2.0.0->1.1.0",
+        "objectId": "lc:object:user-001",
+        "severity": "error"
+      }
+    ],
+    "sourcePreserved": true
+  },
+  "oldReaderNewWriterOptional": {
+    "compileStatus": "SUCCESS_WITH_WARNING",
+    "diagnostics": [
+      {
+        "code": "LC-EXT-OPTIONAL-OPAQUE",
+        "message": "Extension not registered: org.example.newfeature",
+        "namespace": "org.example.newfeature",
+        "objectId": "lc:object:purchase-request-001",
+        "severity": "warning"
+      }
+    ],
+    "sourcePreserved": true
+  },
+  "oldReaderNewWriterRequired": {
+    "compileStatus": "BLOCKED_SAFE",
+    "diagnostics": [
+      {
+        "code": "LC-EXT-REQUIRED-UNAVAILABLE",
+        "message": "Extension not registered: org.example.newfeature",
+        "namespace": "org.example.newfeature",
+        "objectId": "lc:object:purchase-request-001",
+        "severity": "error"
+      }
+    ],
+    "sourcePreserved": true
+  },
+  "pluginUninstall": {
+    "canonicalIrUnchanged": true,
+    "compileStatus": "BLOCKED_WHERE_REQUIRED",
+    "optionalWarnings": 3,
+    "requiredErrors": 2
+  }
+}

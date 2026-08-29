@@ -1,0 +1,46 @@
+{
+  "fileMove": {
+    "afterPath": "objects/reorganized/suppliers/vendor.yaml",
+    "beforePath": "objects/domain/vendor.yaml",
+    "identityPreserved": true,
+    "objectId": "lc:object:vendor-001",
+    "semanticHashAfter": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+    "semanticHashBefore": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+    "semanticHashStable": true
+  },
+  "rename": {
+    "after": {
+      "hash": "sha256:b61e1c1d269e1be75171b8bd628d9faab67c38fc270581e871c176f35f6d9ff4",
+      "id": "lc:object:vendor-001",
+      "name": "Supplier"
+    },
+    "before": {
+      "hash": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+      "id": "lc:object:vendor-001",
+      "name": "Vendor"
+    },
+    "identityPreserved": true,
+    "semanticChangeObserved": true
+  },
+  "reorder": {
+    "semanticHashAfter": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+    "semanticHashBefore": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+    "sourceHashAfter": "sha256:8ca9afdc02c30fe6d79c35cfb337c1a1d8020275e684fa062654ce120b8e9244",
+    "sourceHashBefore": "sha256:8ca9afdc02c30fe6d79c35cfb337c1a1d8020275e684fa062654ce120b8e9244",
+    "stable": true
+  },
+  "reparent": {
+    "after": {
+      "hash": "sha256:c07a1fa1fcccefdfb5206ceddbbed1fe979af12366bed15eab8367fdc536bd81",
+      "id": "lc:object:purchase-request-001",
+      "module": "lc:module:purchasing-v2"
+    },
+    "before": {
+      "hash": "sha256:dcf3a190e94f3489df3677e82710c9cf876a74678c157701f44ebe1a188f35b0",
+      "id": "lc:object:purchase-request-001",
+      "module": "lc:module:procurement"
+    },
+    "identityPreserved": true,
+    "semanticChangeObserved": true
+  }
+}

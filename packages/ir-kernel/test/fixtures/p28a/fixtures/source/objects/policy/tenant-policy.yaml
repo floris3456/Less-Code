@@ -1,0 +1,16 @@
+---
+"body":
+  "expression": "record.tenantId == principal.tenantId"
+  "scope": "tenant"
+"extensions": {}
+"id": "lc:object:tenant-policy-001"
+"kind": "io.lesscode.policy/TenantPolicy"
+"lifecycle": "active"
+"module": "lc:module:governance"
+"name": "Tenant Purchase Policy"
+"refs":
+- "expectedKind": "io.lesscode.domain/PurchaseRequest"
+  "required": true
+  "role": "io.lesscode.policy:subject"
+  "target": "lc:object:purchase-request-001"
+"schemaVersion": "1.0.0"

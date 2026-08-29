@@ -1,0 +1,62 @@
+{
+  "cases": [
+    {
+      "canonicalValue": {
+        "$type": "lc.decimal",
+        "coefficient": "1250",
+        "scale": 4
+      },
+      "exact": true,
+      "input": "0.1250",
+      "roundTrip": "0.1250",
+      "semanticHash": "sha256:5946e15e51d90cfe7539e815ab50a82eeb2059ffeb5e4d9e215075f338b89e00"
+    },
+    {
+      "canonicalValue": {
+        "$type": "lc.decimal",
+        "coefficient": "100000",
+        "scale": 2
+      },
+      "exact": true,
+      "input": "1000.00",
+      "roundTrip": "1000.00",
+      "semanticHash": "sha256:2109bc350c79f38da21f48708bbab6ff9f3120fc6f582669f2c2cbcb837e8e77"
+    },
+    {
+      "canonicalValue": {
+        "$type": "lc.decimal",
+        "coefficient": "-100",
+        "scale": 5
+      },
+      "exact": true,
+      "input": "-0.00100",
+      "roundTrip": "-0.00100",
+      "semanticHash": "sha256:b1b36eb2d269387e969bb6b0df3c66716d36fd223abb852f42958911b0c5ebc2"
+    },
+    {
+      "canonicalValue": {
+        "$type": "lc.decimal",
+        "coefficient": "0",
+        "scale": 2
+      },
+      "exact": true,
+      "input": "0.00",
+      "roundTrip": "0.00",
+      "semanticHash": "sha256:8d0afc755045cefa89e6ddfaf9ac034b67422787afdc1a28c83a7671c853109c"
+    },
+    {
+      "canonicalValue": {
+        "$type": "lc.decimal",
+        "coefficient": "123456789012345678900001",
+        "scale": 4
+      },
+      "exact": true,
+      "input": "12345678901234567890.0001",
+      "roundTrip": "12345678901234567890.0001",
+      "semanticHash": "sha256:6a927fcd728a9e03cfc2cdd1e971b0933b8db20d237de41bbf347a9f35b59689"
+    }
+  ],
+  "profile": "LC-C14N-1",
+  "rawFloatRule": "REJECT",
+  "scaledDecimalRule": "coefficient string + explicit non-negative scale"
+}

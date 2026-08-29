@@ -1,0 +1,12 @@
+---
+"irVersion": "1.0.0"
+"package":
+  "extensions":
+    "io.lesscode.audit":
+      "data":
+        "retentionDays": 3650
+      "required": false
+      "version": "1.0.0"
+  "id": "lc:package:purchase-approval"
+  "name": "Purchase Approval"
+  "version": "1.0.0"

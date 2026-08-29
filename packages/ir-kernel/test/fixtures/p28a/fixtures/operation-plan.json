@@ -1,0 +1,21 @@
+{
+  "fileMove": {
+    "from": "objects/domain/vendor.yaml",
+    "objectId": "lc:object:vendor-001",
+    "to": "objects/reorganized/suppliers/vendor.yaml"
+  },
+  "rename": {
+    "from": "Vendor",
+    "objectId": "lc:object:vendor-001",
+    "to": "Supplier"
+  },
+  "reorder": {
+    "rule": "source order is non-semantic; canonical order is stable ID / typed-ref tuple",
+    "scope": "objects and refs"
+  },
+  "reparent": {
+    "from": "lc:module:procurement",
+    "objectId": "lc:object:purchase-request-001",
+    "to": "lc:module:purchasing-v2"
+  }
+}

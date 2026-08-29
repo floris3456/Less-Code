@@ -1,0 +1,21 @@
+---
+"body":
+  "fields":
+  - "id"
+  - "tenantId"
+  - "legalName"
+  - "taxId"
+  "tenantScoped": true
+"extensions":
+  "io.lesscode.audit":
+    "data":
+      "retentionDays": 365
+    "required": false
+    "version": "1.0.0"
+"id": "lc:object:vendor-001"
+"kind": "io.lesscode.domain/Vendor"
+"lifecycle": "active"
+"module": "lc:module:procurement"
+"name": "Vendor"
+"refs": []
+"schemaVersion": "1.0.0"

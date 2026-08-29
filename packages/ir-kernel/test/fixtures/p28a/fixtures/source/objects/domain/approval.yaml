@@ -1,0 +1,18 @@
+---
+"body":
+  "states":
+  - "pending"
+  - "approved"
+  - "rejected"
+"extensions": {}
+"id": "lc:object:approval-001"
+"kind": "io.lesscode.domain/Approval"
+"lifecycle": "active"
+"module": "lc:module:governance"
+"name": "Approval"
+"refs":
+- "expectedKind": "io.lesscode.domain/User"
+  "required": true
+  "role": "io.lesscode.approval:approver"
+  "target": "lc:object:user-001"
+"schemaVersion": "1.0.0"

@@ -1,0 +1,262 @@
+---
+"irVersion": "1.0.0"
+"objects":
+- "body":
+    "states":
+    - "pending"
+    - "approved"
+    - "rejected"
+  "extensions": {}
+  "id": "lc:object:approval-001"
+  "kind": "io.lesscode.domain/Approval"
+  "lifecycle": "active"
+  "module": "lc:module:governance"
+  "name": "Approval"
+  "refs":
+  - "expectedKind": "io.lesscode.domain/User"
+    "required": true
+    "role": "io.lesscode.approval:approver"
+    "target": "lc:object:user-001"
+  "schemaVersion": "1.0.0"
+- "body":
+    "steps":
+    - "submit"
+    - "managerApproval"
+    - "financeApproval"
+    - "complete"
+    "threshold":
+      "$type": "lc.decimal"
+      "coefficient": "100000"
+      "scale": 2
+  "extensions":
+    "io.lesscode.audit":
+      "data":
+        "retentionDays": 730
+      "required": true
+      "version": "1.0.0"
+  "id": "lc:object:approval-workflow-001"
+  "kind": "io.lesscode.workflow/ApprovalWorkflow"
+  "lifecycle": "active"
+  "module": "lc:module:automation"
+  "name": "Amount-Dependent Approval"
+  "refs":
+  - "expectedKind": "io.lesscode.domain/Approval"
+    "required": true
+    "role": "io.lesscode.workflow:approvalEntity"
+    "target": "lc:object:approval-001"
+  - "expectedKind": "io.lesscode.code/CalculationTask"
+    "required": true
+    "role": "io.lesscode.workflow:calculationTask"
+    "target": "lc:object:total-calculation-001"
+  "schemaVersion": "1.0.0"
+- "body":
+    "documentType": "text"
+    "initialText": "Discuss exceptional purchase context here."
+  "extensions":
+    "com.acme.future":
+      "data":
+        "nested":
+          "enabled": true
+          "labels":
+          - "alpha"
+          - "βeta"
+          "threshold":
+            "$type": "lc.decimal"
+            "coefficient": "1250"
+            "scale": 4
+      "required": false
+      "version": "9.4.0"
+  "id": "lc:object:collaborative-note-001"
+  "kind": "io.lesscode.collab/TextNote"
+  "lifecycle": "active"
+  "module": "lc:module:collaboration"
+  "name": "Reviewer Note"
+  "refs":
+  - "expectedKind": "io.lesscode.domain/PurchaseRequest"
+    "required": true
+    "role": "io.lesscode.collab:attachedTo"
+    "target": "lc:object:purchase-request-001"
+  "schemaVersion": "1.0.0"
+- "body":
+    "amountType": "lc.decimal"
+    "fields":
+    - "id"
+    - "description"
+    - "quantity"
+    - "unitPrice"
+    - "amount"
+  "extensions": {}
+  "id": "lc:object:line-item-001"
+  "kind": "io.lesscode.domain/LineItem"
+  "lifecycle": "active"
+  "module": "lc:module:procurement"
+  "name": "LineItem"
+  "refs":
+  - "expectedKind": "io.lesscode.domain/Vendor"
+    "required": true
+    "role": "io.lesscode.procurement:vendor"
+    "target": "lc:object:vendor-001"
+  "schemaVersion": "1.0.0"
+- "body":
+    "currency": "USD"
+    "fields":
+    - "id"
+    - "tenantId"
+    - "requesterId"
+    - "vendorId"
+    - "lineItems"
+    - "amount"
+    - "status"
+    "orderedSections":
+    - "header"
+    - "lineItems"
+    - "approval"
+    - "note"
+  "extensions":
+    "io.lesscode.audit":
+      "data":
+        "retentionDays": 2555
+      "required": true
+      "version": "1.0.0"
+    "io.lesscode.uihint":
+      "data":
+        "group": "Procurement"
+        "icon": "shopping-cart"
+      "required": false
+      "version": "1.0.0"
+    "org.example.newfeature":
+      "data":
+        "mode": "future"
+        "payload":
+          "k": "v"
+      "required": true
+      "version": "2.0.0"
+  "id": "lc:object:purchase-request-001"
+  "kind": "io.lesscode.domain/PurchaseRequest"
+  "lifecycle": "active"
+  "module": "lc:module:procurement"
+  "name": "PurchaseRequest"
+  "refs":
+  - "expectedKind": "io.lesscode.domain/Approval"
+    "required": true
+    "role": "io.lesscode.procurement:approval"
+    "target": "lc:object:approval-001"
+  - "expectedKind": "io.lesscode.integration/SecretRefConnector"
+    "required": false
+    "role": "io.lesscode.procurement:connector"
+    "target": "lc:object:vendor-connector-001"
+  - "expectedKind": "io.lesscode.domain/LineItem"
+    "required": true
+    "role": "io.lesscode.procurement:lineItem"
+    "target": "lc:object:line-item-001"
+  - "expectedKind": "io.lesscode.policy/TenantPolicy"
+    "required": true
+    "role": "io.lesscode.procurement:policy"
+    "target": "lc:object:tenant-policy-001"
+  - "expectedKind": "io.lesscode.domain/User"
+    "required": true
+    "role": "io.lesscode.procurement:requester"
+    "target": "lc:object:user-001"
+  - "expectedKind": "io.lesscode.domain/Vendor"
+    "required": true
+    "role": "io.lesscode.procurement:vendor"
+    "target": "lc:object:vendor-001"
+  - "expectedKind": "io.lesscode.workflow/ApprovalWorkflow"
+    "required": true
+    "role": "io.lesscode.procurement:workflow"
+    "target": "lc:object:approval-workflow-001"
+  "schemaVersion": "1.0.0"
+- "body":
+    "expression": "record.tenantId == principal.tenantId"
+    "scope": "tenant"
+  "extensions": {}
+  "id": "lc:object:tenant-policy-001"
+  "kind": "io.lesscode.policy/TenantPolicy"
+  "lifecycle": "active"
+  "module": "lc:module:governance"
+  "name": "Tenant Purchase Policy"
+  "refs":
+  - "expectedKind": "io.lesscode.domain/PurchaseRequest"
+    "required": true
+    "role": "io.lesscode.policy:subject"
+    "target": "lc:object:purchase-request-001"
+  "schemaVersion": "1.0.0"
+- "body":
+    "entrypoint": "calculate_total"
+    "language": "python"
+    "source": "def calculate_total(lines):\n    return sum(line['amount'] for line in lines)\n"
+  "extensions": {}
+  "id": "lc:object:total-calculation-001"
+  "kind": "io.lesscode.code/CalculationTask"
+  "lifecycle": "active"
+  "module": "lc:module:automation"
+  "name": "Calculate Request Total"
+  "refs":
+  - "expectedKind": "io.lesscode.domain/LineItem"
+    "required": true
+    "role": "io.lesscode.code:lineItemType"
+    "target": "lc:object:line-item-001"
+  "schemaVersion": "1.0.0"
+- "body":
+    "fields":
+    - "id"
+    - "tenantId"
+    - "email"
+    - "displayName"
+    "tenantScoped": true
+  "extensions":
+    "io.lesscode.uihint":
+      "data":
+        "group": "Identity"
+        "icon": "user"
+      "required": false
+      "version": "1.0.0"
+  "id": "lc:object:user-001"
+  "kind": "io.lesscode.domain/User"
+  "lifecycle": "active"
+  "module": "lc:module:identity"
+  "name": "User"
+  "refs": []
+  "schemaVersion": "1.0.0"
+- "body":
+    "fields":
+    - "id"
+    - "tenantId"
+    - "legalName"
+    - "taxId"
+    "tenantScoped": true
+  "extensions":
+    "io.lesscode.audit":
+      "data":
+        "retentionDays": 365
+      "required": false
+      "version": "1.0.0"
+  "id": "lc:object:vendor-001"
+  "kind": "io.lesscode.domain/Vendor"
+  "lifecycle": "active"
+  "module": "lc:module:procurement"
+  "name": "Vendor"
+  "refs": []
+  "schemaVersion": "1.0.0"
+- "body":
+    "connectorType": "https-json"
+    "endpoint": "https://vendor.example.invalid/api"
+    "secretRef": "secretref:vendor-registry-api"
+  "extensions": {}
+  "id": "lc:object:vendor-connector-001"
+  "kind": "io.lesscode.integration/SecretRefConnector"
+  "lifecycle": "active"
+  "module": "lc:module:integrations"
+  "name": "Vendor Registry Connector"
+  "refs": []
+  "schemaVersion": "1.0.0"
+"package":
+  "extensions":
+    "io.lesscode.audit":
+      "data":
+        "retentionDays": 3650
+      "required": false
+      "version": "1.0.0"
+  "id": "lc:package:purchase-approval"
+  "name": "Purchase Approval"
+  "version": "1.0.0"

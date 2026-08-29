@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "documentType": {
+      "const": "text"
+    },
+    "initialText": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "documentType",
+    "initialText"
+  ],
+  "type": "object"
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "P28-PO001",
+    "obligation": "Deterministic parse/serialize round trip",
+    "evidence": "test_01",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO002",
+    "obligation": "Stable identity survives rename, reparent and file movement",
+    "evidence": "tests_04_05_06",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO003",
+    "obligation": "Typed references resolve by stable ID, not name/path",
+    "evidence": "tests_07_08",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO004",
+    "obligation": "Unknown extension data is preserved losslessly",
+    "evidence": "test_09",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO005",
+    "obligation": "Namespace collision is rejected",
+    "evidence": "test_10",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO006",
+    "obligation": "Old/new reader-writer behavior is explicit",
+    "evidence": "tests_11_12_13_16",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO007",
+    "obligation": "Required/optional and uninstall behavior fail safely",
+    "evidence": "tests_11_12_14",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO008",
+    "obligation": "Extension-owned migrations are versioned",
+    "evidence": "test_15",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO009",
+    "obligation": "Canonical decimals are lossless and raw floats rejected",
+    "evidence": "tests_17_18",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  },
+  {
+    "id": "P28-PO010",
+    "obligation": "Compiler input is normalized semantic data",
+    "evidence": "test_19",
+    "result": "PASS",
+    "status": "TERMINAL — SATISFIED"
+  }
+]

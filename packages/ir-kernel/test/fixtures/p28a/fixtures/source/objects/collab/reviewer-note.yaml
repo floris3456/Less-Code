@@ -1,0 +1,29 @@
+---
+"body":
+  "documentType": "text"
+  "initialText": "Discuss exceptional purchase context here."
+"extensions":
+  "com.acme.future":
+    "data":
+      "nested":
+        "enabled": true
+        "labels":
+        - "alpha"
+        - "βeta"
+        "threshold":
+          "$type": "lc.decimal"
+          "coefficient": "1250"
+          "scale": 4
+    "required": false
+    "version": "9.4.0"
+"id": "lc:object:collaborative-note-001"
+"kind": "io.lesscode.collab/TextNote"
+"lifecycle": "active"
+"module": "lc:module:collaboration"
+"name": "Reviewer Note"
+"refs":
+- "expectedKind": "io.lesscode.domain/PurchaseRequest"
+  "required": true
+  "role": "io.lesscode.collab:attachedTo"
+  "target": "lc:object:purchase-request-001"
+"schemaVersion": "1.0.0"

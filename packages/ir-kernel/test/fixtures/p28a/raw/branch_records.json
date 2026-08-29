@@ -1,0 +1,220 @@
+{
+  "contracts": [
+    {
+      "artifact": "docs/kernel_contract.md; schemas/kernel-envelope.schema.json",
+      "id": "P28-C001",
+      "name": "Stable IR Kernel Envelope 1.0.0"
+    },
+    {
+      "artifact": "docs/extension_contract.md; src/lc_ir/registry.py",
+      "id": "P28-C002",
+      "name": "Namespace Ownership and Schema Registration"
+    },
+    {
+      "artifact": "docs/extension_contract.md; fixtures/compatibility/",
+      "id": "P28-C003",
+      "name": "Compatibility, Unavailability and Migration"
+    },
+    {
+      "artifact": "docs/canonical_profile.md; src/lc_ir/canonical.py",
+      "id": "P28-C004",
+      "name": "LC-C14N-1 Canonical Source and Hash Profile"
+    },
+    {
+      "artifact": "docs/compiler_contract.md; schemas/compiler-input.schema.json",
+      "id": "P28-C005",
+      "name": "Normalized Compiler Input 1.0.0"
+    }
+  ],
+  "decisions": [
+    {
+      "basis": "P28-E002..E006",
+      "decision": "Select envelope + schema registry; reject monolithic discriminated-union core.",
+      "id": "P28-DD001",
+      "status": "CLOSED — EMPIRICALLY SUPPORTED"
+    },
+    {
+      "basis": "P28-E005",
+      "decision": "Interpret exact registered versions only; any cross-version interpretation requires an explicit deterministic migration.",
+      "id": "P28-DD002",
+      "status": "CLOSED — ENGINEERING DECISION"
+    },
+    {
+      "basis": "P28-E005",
+      "decision": "Preserve unknown optional extensions as opaque with warning; preserve but block on required extensions or unknown kind versions.",
+      "id": "P28-DD003",
+      "status": "CLOSED — EMPIRICALLY SUPPORTED"
+    },
+    {
+      "basis": "P28-E003; P28-E007",
+      "decision": "Use LC-C14N-1 with integers and lossless typed scaled decimals; reject raw floats.",
+      "id": "P28-DD004",
+      "status": "CLOSED — EMPIRICALLY SUPPORTED"
+    },
+    {
+      "basis": "P28-E005",
+      "decision": "Plugin uninstall removes executable support, never canonical data, and retains the namespace claim.",
+      "id": "P28-DD005",
+      "status": "CLOSED — EMPIRICALLY SUPPORTED"
+    }
+  ],
+  "evidence": [
+    {
+      "claim": "Authoritative Phase 2 fingerprint is present exactly.",
+      "id": "P28-E001",
+      "method": "Direct XLSX XML extraction from the three authoritative Phase 2 sheets.",
+      "observed": "36 decisions P2-DD-001..036; 15 questions P2-AQ-001..015; 70 dependencies P2-DEP-001..070; exact sequence match.",
+      "raw": "raw/baseline_fingerprint.json",
+      "status": "PASS"
+    },
+    {
+      "claim": "The executable kernel and extension contract satisfy all required behaviors.",
+      "id": "P28-E002",
+      "method": "Python unittest suite over source, registry, compatibility fixtures and compiler input.",
+      "observed": "20 run; 20 pass; 0 failures; 0 errors; 0 skips.",
+      "raw": "raw/test_results.json; raw/test_output.txt",
+      "status": "PASS"
+    },
+    {
+      "claim": "Canonical parse/serialize and source-order normalization are deterministic.",
+      "id": "P28-E003",
+      "method": "Round-trip, comment/format variation, object reorder and ref reorder.",
+      "observed": "Semantic and source hashes stable across round trip and reorder.",
+      "raw": "raw/canonical_hashes.json",
+      "status": "PASS"
+    },
+    {
+      "claim": "Stable identity survives rename, reparent and file movement.",
+      "id": "P28-E004",
+      "method": "Mutate name/module; move vendor shard; reload and compare IDs/hashes.",
+      "observed": "IDs preserved in all operations; file move hash stable; rename/reparent correctly change semantics without changing ID.",
+      "raw": "raw/operation_results.json",
+      "status": "PASS"
+    },
+    {
+      "claim": "Compatibility, unknown-extension and uninstall failure behavior is explicit and safe.",
+      "id": "P28-E005",
+      "method": "Four compatibility fixtures plus registry namespace removal.",
+      "observed": "Optional unknown succeeds with warning; required unknown and unknown kind block while preserving source; old kind migrates; uninstall preserves IR.",
+      "raw": "raw/compatibility_results.json",
+      "status": "PASS"
+    },
+    {
+      "claim": "Downstream compiler input is normalized semantic data, not raw YAML/editor state.",
+      "id": "P28-E006",
+      "method": "Compile fixture and validate output schema/forbidden-key assertions.",
+      "observed": "10 validated objects, resolved refs, migrated known extensions, hashes, target and diagnostics; no rawYaml/editorState/sourcePath.",
+      "raw": "raw/compiler_input.json; schemas/compiler-input.schema.json",
+      "status": "PASS"
+    },
+    {
+      "claim": "Business decimals remain lossless without raw floating-point values.",
+      "id": "P28-E007",
+      "method": "Scaled-decimal round trips and float rejection tests.",
+      "observed": "Five decimal cases exact, including preserved trailing zeros; raw float parse/canonicalization rejected.",
+      "raw": "raw/decimal_results.json",
+      "status": "PASS"
+    },
+    {
+      "claim": "The persisted bundle reproduces its observed result from documented commands.",
+      "id": "P28-E008",
+      "method": "Execute ./reproduce.sh after README finalization.",
+      "observed": "20/20 tests passed and fixture validation returned status ok.",
+      "raw": "raw/reproduction_output.txt",
+      "status": "PASS"
+    }
+  ],
+  "experiments": [
+    {
+      "id": "P28-X001",
+      "name": "Canonical round-trip and ordering",
+      "raw": "raw/canonical_hashes.json",
+      "result": "PASS"
+    },
+    {
+      "id": "P28-X002",
+      "name": "Rename/reparent/file-move/reorder identity operations",
+      "raw": "raw/operation_results.json",
+      "result": "PASS"
+    },
+    {
+      "id": "P28-X003",
+      "name": "Old/new reader-writer compatibility matrix",
+      "raw": "raw/compatibility_results.json",
+      "result": "PASS"
+    },
+    {
+      "id": "P28-X004",
+      "name": "Canonical scaled-decimal qualification",
+      "raw": "raw/decimal_results.json",
+      "result": "PASS"
+    }
+  ],
+  "mergeNotes": [
+    {
+      "action": "Close inherited question",
+      "branchRecord": "P28-DD001",
+      "inheritedId": "P2-AQ-001",
+      "notes": "Merge closure row and P28-C001..C005; preserve original ID.",
+      "target": "Phase 3 integration"
+    },
+    {
+      "action": "No change proposal",
+      "branchRecord": "P28-DD001..005",
+      "inheritedId": "P2-DD-001; P2-DD-002; P2-DD-012",
+      "notes": "No Phase 2 invariant falsified.",
+      "target": "Phase 2 authority"
+    },
+    {
+      "action": "Merge qualification",
+      "branchRecord": "P28-DD004",
+      "inheritedId": "P2-AQ-001",
+      "notes": "Replace provisional LC-JCS-1 label with explicitly defined LC-C14N-1 typed scaled-decimal profile.",
+      "target": "Canonical number note"
+    },
+    {
+      "action": "Consume contract",
+      "branchRecord": "P28-C005",
+      "inheritedId": "P2-AQ-001",
+      "notes": "Compiler receives normalized objects/resolved refs, not YAML/editor state.",
+      "target": "P29 compiler branch"
+    }
+  ],
+  "negativeFindings": [
+    {
+      "disposition": "REJECTED ALTERNATIVE",
+      "evidence": "docs/decision_record.md",
+      "finding": "A monolithic discriminated union requires a core release for each domain/plugin kind and centralizes extension evolution.",
+      "id": "P28-NF001",
+      "impact": "Fails the anti-monolith objective."
+    },
+    {
+      "disposition": "EXACT VERSION OR EXPLICIT MIGRATION",
+      "evidence": "Compatibility tests 11, 12, 13 and 16.",
+      "finding": "Semantic-version numbers alone do not prove compatibility.",
+      "id": "P28-NF002",
+      "impact": "An old reader could silently apply wrong semantics."
+    },
+    {
+      "disposition": "TYPED SCALED DECIMAL",
+      "evidence": "Tests 17–18; raw/decimal_results.json",
+      "finding": "Raw IEEE-754 floats are not a lossless canonical business-number contract.",
+      "id": "P28-NF003",
+      "impact": "Ambiguous text/binary behavior and lost declared scale."
+    },
+    {
+      "disposition": "EXPLICITLY NON-SEMANTIC",
+      "evidence": "Test 02; docs/canonical_profile.md",
+      "finding": "Comments, anchors, whitespace and shard paths cannot be both presentation-only and guaranteed losslessly preserved by semantic canonicalization.",
+      "id": "P28-NF004",
+      "impact": "Canonical re-emission removes presentation details."
+    },
+    {
+      "disposition": "MARK SEMANTIC REQUIREMENTS REQUIRED",
+      "evidence": "Required/optional compatibility cases.",
+      "finding": "An optional extension is safe only if the owner contract makes it ignorable.",
+      "id": "P28-NF005",
+      "impact": "Misclassifying semantic requirements as optional could yield incomplete compilation."
+    }
+  ]
+}

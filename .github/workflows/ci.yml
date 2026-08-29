@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests (failing-first phase)
+        id: test
+        # Kernel is in failing-first TDD phase: the P28-A suite is red by design. Flip continue-on-error to false (or delete it) when the kernel goes green. Do NOT weaken tests to make this pass.
+        continue-on-error: true
+        run: npm test
+
+      - name: Test summary
+        if: always()
+        run: |
+          if [ "${{ steps.test.outcome }}" = "failure" ]; then
+            echo "REMINDER: Test suite failed (kernel is in failing-first TDD phase)."
+          fi

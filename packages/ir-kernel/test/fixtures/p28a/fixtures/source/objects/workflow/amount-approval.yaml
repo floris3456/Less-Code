@@ -1,0 +1,32 @@
+---
+"body":
+  "steps":
+  - "submit"
+  - "managerApproval"
+  - "financeApproval"
+  - "complete"
+  "threshold":
+    "$type": "lc.decimal"
+    "coefficient": "100000"
+    "scale": 2
+"extensions":
+  "io.lesscode.audit":
+    "data":
+      "retentionDays": 730
+    "required": true
+    "version": "1.0.0"
+"id": "lc:object:approval-workflow-001"
+"kind": "io.lesscode.workflow/ApprovalWorkflow"
+"lifecycle": "active"
+"module": "lc:module:automation"
+"name": "Amount-Dependent Approval"
+"refs":
+- "expectedKind": "io.lesscode.domain/Approval"
+  "required": true
+  "role": "io.lesscode.workflow:approvalEntity"
+  "target": "lc:object:approval-001"
+- "expectedKind": "io.lesscode.code/CalculationTask"
+  "required": true
+  "role": "io.lesscode.workflow:calculationTask"
+  "target": "lc:object:total-calculation-001"
+"schemaVersion": "1.0.0"

@@ -1,0 +1,63 @@
+---
+"body":
+  "currency": "USD"
+  "fields":
+  - "id"
+  - "tenantId"
+  - "requesterId"
+  - "vendorId"
+  - "lineItems"
+  - "amount"
+  - "status"
+  "orderedSections":
+  - "header"
+  - "lineItems"
+  - "approval"
+  - "note"
+"extensions":
+  "io.lesscode.audit":
+    "data":
+      "retentionDays": 2555
+    "required": true
+    "version": "1.0.0"
+  "io.lesscode.uihint":
+    "data":
+      "group": "Procurement"
+      "icon": "shopping-cart"
+    "required": false
+    "version": "1.0.0"
+"id": "lc:object:purchase-request-001"
+"kind": "io.lesscode.domain/PurchaseRequest"
+"lifecycle": "active"
+"module": "lc:module:procurement"
+"name": "PurchaseRequest"
+"refs":
+- "expectedKind": "io.lesscode.domain/Approval"
+  "required": true
+  "role": "io.lesscode.procurement:approval"
+  "target": "lc:object:approval-001"
+- "expectedKind": "io.lesscode.integration/SecretRefConnector"
+  "required": false
+  "role": "io.lesscode.procurement:connector"
+  "target": "lc:object:vendor-connector-001"
+- "expectedKind": "io.lesscode.domain/LineItem"
+  "required": true
+  "role": "io.lesscode.procurement:lineItem"
+  "target": "lc:object:line-item-001"
+- "expectedKind": "io.lesscode.policy/TenantPolicy"
+  "required": true
+  "role": "io.lesscode.procurement:policy"
+  "target": "lc:object:tenant-policy-001"
+- "expectedKind": "io.lesscode.domain/User"
+  "required": true
+  "role": "io.lesscode.procurement:requester"
+  "target": "lc:object:user-001"
+- "expectedKind": "io.lesscode.domain/Vendor"
+  "required": true
+  "role": "io.lesscode.procurement:vendor"
+  "target": "lc:object:vendor-001"
+- "expectedKind": "io.lesscode.workflow/ApprovalWorkflow"
+  "required": true
+  "role": "io.lesscode.procurement:workflow"
+  "target": "lc:object:approval-workflow-001"
+"schemaVersion": "1.0.0"

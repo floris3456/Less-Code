@@ -1,0 +1,12 @@
+{
+  "approval": "lc:object:approval-001",
+  "code": "lc:object:total-calculation-001",
+  "connector": "lc:object:vendor-connector-001",
+  "line": "lc:object:line-item-001",
+  "note": "lc:object:collaborative-note-001",
+  "policy": "lc:object:tenant-policy-001",
+  "request": "lc:object:purchase-request-001",
+  "user": "lc:object:user-001",
+  "vendor": "lc:object:vendor-001",
+  "workflow": "lc:object:approval-workflow-001"
+}
