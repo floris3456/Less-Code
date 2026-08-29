@@ -26,6 +26,17 @@
  *   installed and a build without it — can never observe each other's state,
  *   and lookups are deterministic functions of the value in hand.
  *
+ * "Immutable" here is a *runtime* property, not a type-level courtesy. A
+ * `ReadonlyMap` is erased at compile time and the underlying `Map` is fully
+ * mutable, so every map a registry exposes is sealed (`set`/`delete`/`clear`
+ * replaced by throwing stubs, then frozen) and every stored document is
+ * deep-copied on registration and then deep-frozen. That closes both routes
+ * by which a registry's meaning could change under a digest that no longer
+ * describes it: writing into the registry's own maps, and mutating the schema
+ * object the caller passed in and still holds. The reference gets the second
+ * of these from `copy.deepcopy(schema)` (`registry.py:147`); the first does
+ * not arise there because its registry is a private-attribute class.
+ *
  * This is a behaviour-for-behaviour port of `lc_ir.registry.SchemaRegistry`
  * from the accepted P28-A evidence, with the mutable class replaced by an
  * immutable value and the exception taxonomy folded into {@link KernelError}
@@ -117,16 +128,74 @@ export type MigrationResult = {
 
 const versionKey = (subject: string, version: string): string => `${subject}@${version}`;
 
+/** Map methods a registry map must never expose; see the module header. */
+const MAP_MUTATORS = ["set", "delete", "clear"] as const;
+
+/**
+ * A genuinely read-only map: the mutators are shadowed by non-configurable
+ * throwing stubs and the instance is frozen, so `ReadonlyMap` stops being a
+ * compile-time-only claim.
+ */
+function frozenMap<K, V>(entries: Iterable<readonly [K, V]>): ReadonlyMap<K, V> {
+  const map = new Map<K, V>(entries as Iterable<[K, V]>);
+  for (const method of MAP_MUTATORS) {
+    Object.defineProperty(map, method, {
+      value: (): never =>
+        registryError(`Registry maps are immutable: Map.${method}() is not available`),
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+  }
+  return Object.freeze(map);
+}
+
+/**
+ * Recursively freeze plain data in place.
+ *
+ * Only ever applied to values this module has just deep-copied, so no caller
+ * can observe a value of theirs becoming frozen, and only to plain records,
+ * arrays and scalars, so there is no host object whose behaviour freezing
+ * could alter. Re-entry on an already-frozen object terminates, which also
+ * makes it safe on the (validator-excluded) cyclic case.
+ */
+function deepFreeze<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+  return value;
+}
+
+/** The registry value with every map sealed and the record itself frozen. */
+function sealRegistry(parts: {
+  readonly claims: ReadonlyMap<string, NamespaceClaim>;
+  readonly kindSchemas: ReadonlyMap<string, RegisteredSchema>;
+  readonly extensionSchemas: ReadonlyMap<string, RegisteredSchema>;
+  readonly currentKind: ReadonlyMap<string, string>;
+  readonly currentExtension: ReadonlyMap<string, string>;
+  readonly migrations: ReadonlyMap<string, readonly RegisteredMigration[]>;
+}): ExtensionRegistry {
+  return Object.freeze({
+    claims: frozenMap(parts.claims),
+    kindSchemas: frozenMap(parts.kindSchemas),
+    extensionSchemas: frozenMap(parts.extensionSchemas),
+    currentKind: frozenMap(parts.currentKind),
+    currentExtension: frozenMap(parts.currentExtension),
+    migrations: frozenMap(parts.migrations),
+  });
+}
+
 /** An empty registry: it owns nothing and therefore permits nothing. */
 export function emptyRegistry(): ExtensionRegistry {
-  return {
+  return sealRegistry({
     claims: new Map(),
     kindSchemas: new Map(),
     extensionSchemas: new Map(),
     currentKind: new Map(),
     currentExtension: new Map(),
     migrations: new Map(),
-  };
+  });
 }
 
 /** The reverse-DNS namespace owning a kind (`"ns/Kind"` → `"ns"`). */
@@ -134,6 +203,17 @@ export function namespaceForKind(kind: string): string {
   const slash = kind.indexOf("/");
   if (slash < 0) registryError(`Kind is not namespaced: ${kind}`);
   return kind.slice(0, slash);
+}
+
+/**
+ * The namespace that owns a registration subject.
+ *
+ * A kind subject is `"ns/Kind"`; an extension subject is the namespace
+ * itself. Kind and extension registrations, and migration edges for either,
+ * all resolve ownership through this one rule.
+ */
+function namespaceForSubject(subject: string): string {
+  return subject.includes("/") ? namespaceForKind(subject) : subject;
 }
 
 function sameOwner(a: SchemaOwner, b: SchemaOwner): boolean {
@@ -167,8 +247,8 @@ export function claimNamespace(
     );
   }
   const claims = new Map(registry.claims);
-  claims.set(namespace, { namespace, owner });
-  return { ...registry, claims };
+  claims.set(namespace, deepFreeze({ namespace, owner: { uri: owner.uri, key: owner.key } }));
+  return sealRegistry({ ...registry, claims });
 }
 
 /** A schema registration: subject, exact version, owner and schema document. */
@@ -193,15 +273,20 @@ function registerSchema(
     registryError(`Schema for ${subject} must be a mapping`);
   }
   assertSupportedSchema(registration.schema, `${subject}@${registration.version}`);
-  const namespace = subject.includes("/") ? namespaceForKind(subject) : subject;
-  const claimed = claimNamespace(registry, namespace, registration.owner);
-  const record: RegisteredSchema = {
+  const claimed = claimNamespace(registry, namespaceForSubject(subject), registration.owner);
+  // Deep-copied before it is hashed and stored, so the registered document is
+  // the document that was validated and digested — a later mutation of the
+  // caller's object cannot change validation behind a stale digest
+  // (reference: `copy.deepcopy(schema)`, registry.py:147). Then deep-frozen,
+  // so the stored copy cannot be mutated through the registry either.
+  const schema = deepFreeze(copyRecord(registration.schema));
+  const record: RegisteredSchema = deepFreeze({
     subject,
     version: registration.version,
-    owner: registration.owner,
-    schema: registration.schema,
-    digest: semanticHash(registration.schema),
-  };
+    owner: { uri: registration.owner.uri, key: registration.owner.key },
+    schema,
+    digest: semanticHash(schema),
+  });
   const key = versionKey(subject, registration.version);
   const existing = store.get(key);
   if (existing !== undefined && existing.digest !== record.digest) {
@@ -232,11 +317,11 @@ export function registerKind(
   registration: SchemaRegistration,
 ): ExtensionRegistry {
   const result = registerSchema(registry.kindSchemas, registry, kind, registration);
-  return {
+  return sealRegistry({
     ...result.registry,
     kindSchemas: result.store,
     currentKind: withCurrent(registry.currentKind, kind, registration),
-  };
+  });
 }
 
 /** Register an extension schema at one exact version (P3-C-002). */
@@ -246,11 +331,11 @@ export function registerExtension(
   registration: SchemaRegistration,
 ): ExtensionRegistry {
   const result = registerSchema(registry.extensionSchemas, registry, namespace, registration);
-  return {
+  return sealRegistry({
     ...result.registry,
     extensionSchemas: result.store,
     currentExtension: withCurrent(registry.currentExtension, namespace, registration),
-  };
+  });
 }
 
 /** An explicit migration edge between two exact versions of one subject. */
@@ -260,6 +345,13 @@ export type MigrationRegistration = {
   readonly toVersion: string;
   readonly migrationId: string;
   readonly apply: Migration;
+  /**
+   * The claimed owner of the subject's namespace. A migration is executable
+   * code that rewrites another party's data, so it is subject to exactly the
+   * ownership rule that governs {@link registerKind} and
+   * {@link registerExtension}.
+   */
+  readonly owner: SchemaOwner;
 };
 
 /**
@@ -269,44 +361,71 @@ export type MigrationRegistration = {
  * idempotent; registering a *different* identifier for the same
  * `from -> to` pair is a conflict, because the migration identifier is what
  * makes an applied migration auditable.
+ *
+ * The edge's `owner` must match the claim on the subject's namespace, and an
+ * unclaimed namespace is claimed by this registration. Without that check a
+ * migration is a namespace-ownership hole wide enough to drive arbitrary code
+ * through: `apply` runs over the owner's data and its output is what the
+ * compiler then validates and sees, so anyone able to register an edge for
+ * `ns/Kind` could rewrite that kind's meaning without ever holding `ns`. A
+ * mismatch is therefore `LC_NAMESPACE_COLLISION`, the same answer
+ * {@link claimNamespace} gives — the reference has no owner parameter here at
+ * all (`registry.py:200`), so it draws no distinction this could contradict.
  */
 export function registerMigration(
   registry: ExtensionRegistry,
   registration: MigrationRegistration,
 ): ExtensionRegistry {
-  const { subject, fromVersion, toVersion, migrationId } = registration;
+  const { subject, fromVersion, toVersion, migrationId, apply, owner } = registration;
   if (fromVersion === toVersion) registryError("Migration endpoints must differ");
   if (!SEMVER_RE.test(fromVersion) || !SEMVER_RE.test(toVersion)) {
     registryError("Migration endpoints must be semantic versions");
   }
+  const claimed = claimNamespace(registry, namespaceForSubject(subject), owner);
   const key = versionKey(subject, fromVersion);
-  const existing = registry.migrations.get(key) ?? [];
+  const existing = claimed.migrations.get(key) ?? [];
   if (
     existing.some((edge) => edge.toVersion === toVersion && edge.migrationId !== migrationId)
   ) {
     registryError(`Conflicting migration edge ${subject} ${fromVersion}->${toVersion}`);
   }
   if (existing.some((edge) => edge.toVersion === toVersion && edge.migrationId === migrationId)) {
-    return registry;
+    return claimed;
   }
-  const edges = [...existing, { ...registration }].sort(
-    (a, b) =>
-      compareCodePoints(a.toVersion, b.toVersion) ||
-      compareCodePoints(a.migrationId, b.migrationId),
+  const record: RegisteredMigration = Object.freeze({
+    subject,
+    fromVersion,
+    toVersion,
+    migrationId,
+    apply,
+  });
+  const edges = Object.freeze(
+    [...existing, record].sort(
+      (a, b) =>
+        compareCodePoints(a.toVersion, b.toVersion) ||
+        compareCodePoints(a.migrationId, b.migrationId),
+    ),
   );
-  const migrations = new Map(registry.migrations);
+  const migrations = new Map(claimed.migrations);
   migrations.set(key, edges);
-  return { ...registry, migrations };
+  return sealRegistry({ ...claimed, migrations });
 }
 
 /**
  * The registry as it looks after a plugin is uninstalled (T14).
  *
  * Schemas owned by the namespace disappear, so data written for them becomes
- * unavailable — opaque where optional, blocking where required. The namespace
- * *claim* deliberately stays: an uninstall must not free the name for someone
- * else to squat, or reinstalling the plugin could silently bind a different
- * owner's meaning to existing data.
+ * unavailable — opaque where optional, blocking where required. Its migration
+ * *edges* disappear with them: an edge is a live callback into the
+ * uninstalled plugin's code, and leaving it behind would mean that
+ * reinstalling schemas alone silently reactivates the old plugin's executable
+ * migration over data it no longer owns — a "success after migration" that
+ * nothing installed can account for. An uninstall must leave the unavailable
+ * path, not a stale one.
+ *
+ * The namespace *claim* deliberately stays: an uninstall must not free the
+ * name for someone else to squat, or reinstalling the plugin could silently
+ * bind a different owner's meaning to existing data.
  */
 export function withoutNamespace(
   registry: ExtensionRegistry,
@@ -324,7 +443,20 @@ export function withoutNamespace(
   const currentKind = new Map(
     [...registry.currentKind].filter(([kind]) => namespaceForKind(kind) !== namespace),
   );
-  return { ...registry, extensionSchemas, currentExtension, kindSchemas, currentKind };
+  const migrations = new Map(
+    [...registry.migrations].filter(
+      ([, edges]) =>
+        edges.length === 0 || namespaceForSubject(edges[0]!.subject) !== namespace,
+    ),
+  );
+  return sealRegistry({
+    ...registry,
+    extensionSchemas,
+    currentExtension,
+    kindSchemas,
+    currentKind,
+    migrations,
+  });
 }
 
 /** Is this exact kind version available? */
@@ -635,6 +767,7 @@ export function buildDefaultRegistry(loadSchema: SchemaLoader): ExtensionRegistr
     toVersion: "1.1.0",
     migrationId: "io.lesscode.domain.User/1.0.0-to-1.1.0",
     apply: userV1ToV1_1,
+    owner: REFERENCE_OWNER,
   });
   registry = registerMigration(registry, {
     subject: "io.lesscode.audit",
@@ -642,6 +775,7 @@ export function buildDefaultRegistry(loadSchema: SchemaLoader): ExtensionRegistr
     toVersion: "1.1.0",
     migrationId: "io.lesscode.audit/1.0.0-to-1.1.0",
     apply: auditV1ToV1_1,
+    owner: REFERENCE_OWNER,
   });
   return registry;
 }

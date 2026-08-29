@@ -638,6 +638,7 @@ describe("registry invariants (P3-C-002)", () => {
           void two;
           return { ...(rest as LcRecord), [field]: "set" };
         },
+        owner,
       });
 
     // Without an edge the reader refuses rather than guessing 1.0.0 ≈ 1.2.0.
@@ -667,6 +668,7 @@ describe("registry invariants (P3-C-002)", () => {
       toVersion: "1.1.0",
       migrationId: "org.example.chain/1.0.0-to-1.1.0",
       apply: () => ({}),
+      owner,
     });
     expect(twice).toBe(registry);
 
@@ -679,6 +681,7 @@ describe("registry invariants (P3-C-002)", () => {
         toVersion: "1.1.0",
         migrationId: "org.example.chain/alternative",
         apply: (data) => data,
+        owner,
       }),
     ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
 
@@ -695,6 +698,7 @@ describe("registry invariants (P3-C-002)", () => {
           toVersion: to!,
           migrationId: "org.example.chain/bad",
           apply: (data) => data,
+          owner,
         }),
       ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
     }

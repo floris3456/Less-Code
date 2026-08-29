@@ -150,6 +150,90 @@ function invalid(path: string, message: string): never {
   throw new KernelError("LC_ENVELOPE_INVALID", `${path}: ${message}`);
 }
 
+/**
+ * The one map key name the kernel package boundary reserves (P3-C-003).
+ * See {@link assertRefsKeyIsReserved} for why.
+ */
+const RESERVED_REFS_KEY = "refs";
+
+/** `$.objects[3].body.refs` — the path spelling used by envelope diagnostics. */
+function jsonPath(path: readonly (string | number)[]): string {
+  let out = "$";
+  for (const segment of path) {
+    out += typeof segment === "number" ? `[${segment}]` : `.${segment}`;
+  }
+  return out;
+}
+
+/**
+ * True only for `$.objects[<i>]`, the one mapping that may own a `refs` key:
+ * the kernel object reference list.
+ */
+function ownsObjectRefs(path: readonly (string | number)[]): boolean {
+  return path.length === 2 && path[0] === "objects" && typeof path[1] === "number";
+}
+
+/**
+ * Reject any map key named exactly `refs` outside the kernel object reference
+ * list `$.objects[].refs` — the package-boundary half of the layered C1 ruling.
+ *
+ * ### Why the raw value layer and this layer deliberately disagree
+ *
+ * LC-C14N-1 graph normalization keys the reference-ordering rule off the
+ * *key name*, document-wide: `normalizeValue` sorts every list whose last path
+ * segment is `refs`, at any depth, including inside a domain body and inside
+ * an opaque extension payload. That is a faithful port of the reference
+ * (`canonical.py:199` tests `path[-1] == "refs"`), it is load-bearing for the
+ * recorded evidence — the `graph/refs-order` differential golden is a
+ * *root-level* `$.refs`, recorded sorted — and it must not change: full
+ * reference parity on arbitrary values is the contract of that layer.
+ *
+ * Applied to *authored packages* the same rule is a silent-corruption hazard.
+ * A domain body field or an extension payload field that happens to be named
+ * `refs` is domain-owned data whose order may well be its meaning, and
+ * normalization would rewrite that order on the way to the semantic hash
+ * without anyone being told. The kernel cannot resolve this by reordering
+ * less (that would break reference parity and the recorded golden) and must
+ * not resolve it by reordering silently.
+ *
+ * So the divergence is layered: the value layer keeps full parity, and the
+ * package boundary — every branded-package hash, emission and parse route —
+ * fails closed instead, exactly as the strict reader profile rejects the
+ * ambiguous YAML 1.1 spellings it would read differently from the reference.
+ * An author who needs an order-significant list simply names it something
+ * else; the rule is the *exact* segment `refs`, so `refsList`, `Refs` and
+ * `notRefs` are ordinary domain names and are never touched.
+ *
+ * Enforced here rather than in `normalize.ts` because {@link toKernelPackage}
+ * is the sole constructor of {@link ValidatedKernelPackage}, and therefore the
+ * single choke point through which `parseKernelPackage`, `loadSourceTree`,
+ * `ensureValidated` and every package hash must pass.
+ */
+function assertRefsKeyIsReserved(
+  value: LcValue,
+  path: readonly (string | number)[] = [],
+): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => assertRefsKeyIsReserved(item, [...path, i]));
+    return;
+  }
+  if (!isLcRecord(value)) return;
+  for (const [key, child] of Object.entries(value)) {
+    if (key === RESERVED_REFS_KEY && !ownsObjectRefs(path)) {
+      invalid(
+        jsonPath([...path, key]),
+        `reserved key name "${RESERVED_REFS_KEY}": LC-C14N-1 graph normalization ` +
+          `(P3-C-003) orders every list under a key named "${RESERVED_REFS_KEY}" ` +
+          `document-wide, so an authored order here would be silently destroyed. ` +
+          `Only the kernel object reference list $.objects[].${RESERVED_REFS_KEY} may ` +
+          `carry this name; rename the field. The strict profile fails closed rather ` +
+          `than reordering domain-owned data`,
+      );
+    }
+    assertRefsKeyIsReserved(child, [...path, key]);
+  }
+}
+
 function requireRecord(value: LcValue | undefined, path: string): LcRecord {
   if (!isLcRecord(value)) invalid(path, "expected a mapping");
   return value;
@@ -257,6 +341,10 @@ function toObject(value: LcValue, path: string): KernelObject {
  * The value is first run through the strict LC-C14N-1 value-domain validator,
  * then through the structural envelope rules. This is the *only* constructor
  * of {@link ValidatedKernelPackage}.
+ *
+ * The package boundary additionally reserves the map key name `refs` outside
+ * `$.objects[].refs`; see {@link assertRefsKeyIsReserved} for the ruling and
+ * why it does not apply to the raw value layer.
  */
 export function toKernelPackage(value: LcValue): ValidatedKernelPackage {
   validateCanonicalValue(value, "$");
@@ -283,6 +371,9 @@ export function toKernelPackage(value: LcValue): ValidatedKernelPackage {
       `duplicate stable object IDs: ${[...duplicates].sort(compareCodePoints).join(", ")}`,
     );
   }
+  // Runs last, over the authored value, so the reported path points at what
+  // the author wrote and the structural shape it names is already known good.
+  assertRefsKeyIsReserved(record);
   const pkg: KernelPackage = {
     irVersion,
     package: {

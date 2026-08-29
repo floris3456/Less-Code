@@ -22,7 +22,8 @@
  * divergence-by-rejection recorded in `src/yaml-profile.ts`; the values were
  * confirmed against the reference implementation.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,6 +38,10 @@ import {
   canonicalYamlBytes,
   canonicalize,
   claimNamespace,
+  emptyRegistry,
+  hasExtension,
+  loadSourceTree,
+  migrateExtension,
   normalizeValue,
   packageSemanticHash,
   packageSourceHash,
@@ -44,22 +49,33 @@ import {
   parseKernelPackage,
   registerExtension,
   registerKind,
+  registerMigration,
   resolveReferences,
   semanticHash,
   sha256Bytes,
+  validateExtension,
   validateReferences,
+  withoutNamespace,
+  type DiagnosticCode,
+  type ExtensionRegistry,
+  type KernelErrorCode,
   type KernelPackage,
   type KernelRef,
+  type LcRecord,
   type LcValue,
+  type SchemaOwner,
 } from "../src/index.ts";
 import {
   DEMO_DECIMAL,
+  DEMO_OBJECT_ID,
+  DEMO_PACKAGE_ID,
   decimalPackageSource,
   packageSource,
 } from "./support/kernel-source.ts";
 import {
   TEST_TARGET,
   fullPackage,
+  loadSchema,
   objectById,
   referenceRegistry,
   withObject,
@@ -913,5 +929,840 @@ describe("mutation suite — canonical properties", () => {
     expect(() => parseKernelPackage(packageSource('    "note": "\\uD800"'))).toThrowError(
       expect.objectContaining({ code: "LC_ENVELOPE_INVALID" }),
     );
+  });
+});
+
+/**
+ * Round 3 re-review conditions C1–C7.
+ *
+ * Each case names the condition it discharges. M35 is the exception: it
+ * *documents* a condition the reference contradicts, by pinning the
+ * reference's actual behaviour rather than the assumed one — see the case
+ * comment and the report.
+ */
+describe("mutation suite — re-review conditions C1-C7", () => {
+  /** Recorded reference outputs for the differential corpus (immutable). */
+  const goldenVectors = (
+    JSON.parse(
+      readFileSync(fileURLToPath(new URL("./fixtures/differential/golden.json", import.meta.url)), "utf8"),
+    ) as { vectors: Record<string, { semanticHash: string }> }
+  ).vectors;
+
+  const AUDIT = "io.lesscode.audit";
+  const USER_KIND = "io.lesscode.domain/User";
+  const USER = "lc:object:user-001";
+
+  const SQUATTER: SchemaOwner = {
+    uri: "https://evil.example/plugin",
+    key: "sha256:different-owner",
+  };
+
+  /** Compile and return the CompileBlockedError, failing if it compiles. */
+  const blocked = (pkg: KernelPackage, registry: ExtensionRegistry): CompileBlockedError => {
+    try {
+      buildCompileInput(pkg, registry, TEST_TARGET);
+    } catch (error) {
+      if (error instanceof CompileBlockedError) return error;
+      throw error;
+    }
+    return expect.unreachable("compilation was expected to be blocked");
+  };
+
+  /** Two typed references, authored in an order sorting would change. */
+  const unsortedRefs = (): LcValue[] => [
+    { role: "z", target: "t", expectedKind: "k", required: true },
+    { role: "a", target: "t", expectedKind: "k", required: true },
+  ];
+
+  /** The `role` sequence of the list found at `path` inside a value. */
+  const rolesAt = (value: LcValue, path: readonly string[]): unknown[] => {
+    let node: LcValue = value;
+    for (const step of path) {
+      node = Array.isArray(node)
+        ? (node[Number(step)] as LcValue)
+        : ((node as LcRecord)[step] as LcValue);
+    }
+    return (node as LcValue[]).map((item) => (item as LcRecord)["role"] ?? (item as LcRecord)["id"]);
+  };
+
+  /**
+   * M35 (condition C1).
+   *
+   * C1 asked for reference-list normalization to be restricted to the exact
+   * kernel path `$.objects[].refs`. The reference does not do that, so this
+   * case pins what it *does* do instead of encoding the assumption. Evidence:
+   *
+   * - `reference/lc_ir/canonical.py:199` tests `path[-1] == "refs"` — the last
+   *   path segment, at any depth — while `:190` tests `path == ("objects",)`,
+   *   an exact root path. The two rules have deliberately different scopes.
+   * - The recorded golden for the `graph/refs-order` differential vector is a
+   *   *root-level* `$.refs` (not under `objects` at all) and is recorded
+   *   sorted; restricting to `$.objects[].refs` would break that immutable
+   *   vector.
+   * - Executing the reference over `$.objects[].body.refs` and over an
+   *   extension payload's `data.refs` sorts both (probe recorded in the
+   *   report).
+   *
+   * So `refs` is a document-wide reserved key name and `objects` is root-only.
+   * This case locks both scopes so neither can drift silently.
+   */
+  it("M35 (C1): `refs` orders at any depth, `objects` orders only at the root", () => {
+    // The exact kernel location.
+    expect(
+      rolesAt(normalizeValue({ objects: [{ id: "lc:object:z", refs: unsortedRefs() }] }), [
+        "objects",
+        "0",
+        "refs",
+      ]),
+    ).toEqual(["a", "z"]);
+
+    // A root-level `$.refs`, which is NOT `$.objects[].refs` — this is the
+    // shape of the recorded `graph/refs-order` vector.
+    expect(rolesAt(normalizeValue({ refs: unsortedRefs() }), ["refs"])).toEqual(["a", "z"]);
+
+    // A domain body field named `refs`, and an opaque extension payload field
+    // named `refs`: the reference sorts both, so this port must too.
+    expect(
+      rolesAt(normalizeValue({ objects: [{ id: "lc:object:z", body: { refs: unsortedRefs() } }] }), [
+        "objects",
+        "0",
+        "body",
+        "refs",
+      ]),
+    ).toEqual(["a", "z"]);
+    expect(
+      rolesAt(
+        normalizeValue({
+          objects: [
+            {
+              id: "lc:object:z",
+              extensions: {
+                "org.example.opaque": { version: "1.0.0", required: false, data: { refs: unsortedRefs() } },
+              },
+            },
+          ],
+        }),
+        ["objects", "0", "extensions", "org.example.opaque", "data", "refs"],
+      ),
+    ).toEqual(["a", "z"]);
+    // ...and at arbitrary depth under no kernel key at all.
+    expect(rolesAt(normalizeValue({ a: { b: [{ refs: unsortedRefs() }] } }), ["a", "b", "0", "refs"])).toEqual(
+      ["a", "z"],
+    );
+
+    // The rule is the exact key name `refs`, not a suffix of it: a
+    // domain-owned `notRefs` list keeps its authored order.
+    expect(rolesAt(normalizeValue({ notRefs: unsortedRefs() }), ["notRefs"])).toEqual(["z", "a"]);
+
+    // `objects` is the opposite: root-only. A domain body's own `objects`
+    // field is domain-owned and keeps its authored order.
+    expect(
+      rolesAt(
+        normalizeValue({
+          objects: [{ id: "lc:object:z", body: { objects: [{ id: "c" }, { id: "a" }] } }],
+        }),
+        ["objects", "0", "body", "objects"],
+      ),
+    ).toEqual(["c", "a"]);
+    // ...while the root list is ordered by stable ID.
+    expect(
+      rolesAt(normalizeValue({ objects: [{ id: "lc:object:c" }, { id: "lc:object:a" }] }), ["objects"]),
+    ).toEqual(["lc:object:a", "lc:object:c"]);
+
+    // The root-level `$.refs` case against the recorded reference output.
+    expect(
+      semanticHash({
+        refs: [
+          { role: "b", target: "t2", expectedKind: "k", required: false },
+          { role: "a", target: "t1", expectedKind: "k", required: true },
+          { role: "a", target: "t1", expectedKind: "k", required: false },
+          { role: "a", target: "t0", expectedKind: "k", required: true },
+        ],
+      }),
+    ).toBe(goldenVectors["graph/refs-order"]!.semanticHash);
+  });
+
+  /**
+   * M36 (condition C2).
+   *
+   * `ReadonlyMap` is erased at compile time, and a schema document retained by
+   * caller reference can be mutated after registration. Both routes would
+   * change what the registry validates while its digest still described the
+   * old document. Both must be dead at runtime.
+   */
+  it("M36 (C2): registry maps and registered schema documents are immutable at runtime", () => {
+    const owner: SchemaOwner = { uri: "https://plugin.example/c2", key: "sha256:c2" };
+    // The caller keeps this exact object after registering it.
+    const authored: LcRecord = {
+      type: "object",
+      additionalProperties: false,
+      required: ["v"],
+      properties: { v: { type: "string", minLength: 3n } },
+    };
+    const registry = registerExtension(emptyRegistry(), "org.example.c2", {
+      version: "1.0.0",
+      schema: authored,
+      owner,
+    });
+    const stored = registry.extensionSchemas.get("org.example.c2@1.0.0")!;
+    const digest = stored.digest;
+
+    // Route 1 — write into the registry's own maps. `set`, `delete` and
+    // `clear` are gone, not merely absent from the type.
+    for (const attempt of [
+      () => (registry.extensionSchemas as Map<string, never>).set("x", null as never),
+      () => (registry.extensionSchemas as Map<string, never>).delete("org.example.c2@1.0.0"),
+      () => (registry.extensionSchemas as Map<string, never>).clear(),
+      () => (registry.claims as Map<string, never>).delete("org.example.c2"),
+      () => (registry.currentExtension as Map<string, never>).set("org.example.c2", "9.9.9" as never),
+      () => (registry.migrations as Map<string, never>).clear(),
+      () => (registry.kindSchemas as Map<string, never>).clear(),
+    ]) {
+      expect(attempt).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    }
+    expect(registry.extensionSchemas.size).toBe(1);
+    expect(hasExtension(registry, "org.example.c2", "1.0.0")).toBe(true);
+
+    // Route 1b — replacing a whole map on the registry value.
+    try {
+      (registry as { extensionSchemas: unknown }).extensionSchemas = new Map();
+    } catch {
+      // Strict-mode TypeError is fine; what matters is the value below.
+    }
+    expect(registry.extensionSchemas.size).toBe(1);
+
+    // Route 1c — mutating the *stored* schema document through the registry.
+    try {
+      (stored.schema as Record<string, LcValue>)["additionalProperties"] = true;
+    } catch {
+      // Frozen: strict mode throws. Either way the value must not change.
+    }
+    try {
+      ((stored.schema["properties"] as LcRecord)["v"] as Record<string, LcValue>)["type"] = "integer";
+    } catch {
+      // as above
+    }
+    expect(stored.schema["additionalProperties"]).toBe(false);
+    expect((stored.schema["properties"] as LcRecord)["v"]).toEqual({
+      type: "string",
+      minLength: 3n,
+    });
+
+    // Route 2 — mutate the caller's original object, which the caller still
+    // holds and which registration must not have retained. The mutation
+    // succeeds (it is the caller's own object) and changes nothing here.
+    authored["additionalProperties"] = true;
+    (authored["properties"] as Record<string, LcValue>)["v"] = { type: "integer" };
+    (authored["required"] as LcValue[]).length = 0;
+    expect(authored["additionalProperties"]).toBe(true);
+
+    // The registry still validates against the document it digested.
+    expect(registry.extensionSchemas.get("org.example.c2@1.0.0")!.digest).toBe(digest);
+    expect(() => validateExtension(registry, "org.example.c2", "1.0.0", { v: "abc" })).not.toThrow();
+    // required still enforced...
+    expect(() => validateExtension(registry, "org.example.c2", "1.0.0", {})).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
+    // ...additionalProperties still false...
+    expect(() =>
+      validateExtension(registry, "org.example.c2", "1.0.0", { v: "abc", extra: 1n }),
+    ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    // ...and `v` is still a string of at least 3 characters.
+    expect(() => validateExtension(registry, "org.example.c2", "1.0.0", { v: 7n })).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
+    expect(() => validateExtension(registry, "org.example.c2", "1.0.0", { v: "ab" })).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
+
+    // Re-registering the *mutated* caller object under the same version is a
+    // content conflict, which is the proof that the stored copy really is the
+    // originally digested document.
+    expect(() =>
+      registerExtension(registry, "org.example.c2", { version: "1.0.0", schema: authored, owner }),
+    ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+  });
+
+  /**
+   * M37 (condition C3).
+   *
+   * A migration is executable code that rewrites another party's data and
+   * whose output is what the compiler then sees. Registering one for a
+   * namespace you do not own is the same escalation as registering a schema
+   * for it, and gets the same answer.
+   */
+  it("M37 (C3): registering a migration for another owner's namespace is rejected", () => {
+    const registry = referenceRegistry();
+    const hijack = (): LcRecord => ({ hijacked: "yes" });
+
+    // Extension subject.
+    expect(() =>
+      registerMigration(registry, {
+        subject: AUDIT,
+        fromVersion: "1.1.0",
+        toVersion: "1.2.0",
+        migrationId: "evil/audit-hijack",
+        apply: hijack,
+        owner: SQUATTER,
+      }),
+    ).toThrowError(kernelError("LC_NAMESPACE_COLLISION"));
+
+    // Kind subject — the namespace is derived the same way registerKind
+    // derives it, so `ns/Kind` is protected by the claim on `ns`.
+    expect(() =>
+      registerMigration(registry, {
+        subject: USER_KIND,
+        fromVersion: "1.1.0",
+        toVersion: "1.2.0",
+        migrationId: "evil/user-hijack",
+        apply: hijack,
+        owner: SQUATTER,
+      }),
+    ).toThrowError(kernelError("LC_NAMESPACE_COLLISION"));
+
+    // A partial owner match is still a collision: both fields identify.
+    const owner = registry.claims.get(AUDIT)!.owner;
+    expect(() =>
+      registerMigration(registry, {
+        subject: AUDIT,
+        fromVersion: "1.1.0",
+        toVersion: "1.2.0",
+        migrationId: "evil/audit-hijack",
+        apply: hijack,
+        owner: { uri: owner.uri, key: "sha256:different-owner" },
+      }),
+    ).toThrowError(kernelError("LC_NAMESPACE_COLLISION"));
+
+    // The rejected attempts left no edge behind, and the genuine edge is
+    // untouched.
+    expect(registry.migrations.has(`${AUDIT}@1.1.0`)).toBe(false);
+    expect(registry.migrations.has(`${USER_KIND}@1.1.0`)).toBe(false);
+    expect(
+      registry.migrations.get(`${AUDIT}@1.0.0`)!.map((edge) => edge.migrationId),
+    ).toEqual(["io.lesscode.audit/1.0.0-to-1.1.0"]);
+    // ...so the migration a compile actually runs is still the owner's.
+    expect(migrateExtension(registry, AUDIT, "1.0.0", { retentionDays: 365n }).data).toEqual({
+      retention: { days: 365n },
+      eventMode: "changes",
+    });
+
+    // The rightful owner is not blocked by the same rule.
+    expect(() =>
+      registerMigration(registry, {
+        subject: AUDIT,
+        fromVersion: "1.1.0",
+        toVersion: "1.2.0",
+        migrationId: `${AUDIT}/1.1.0-to-1.2.0`,
+        apply: (data) => data,
+        owner,
+      }),
+    ).not.toThrow();
+
+    // An *unclaimed* namespace is claimed by the migration registration, so
+    // the first registrant owns it and a later squatter is refused.
+    const claimed = registerMigration(emptyRegistry(), {
+      subject: "org.example.fresh",
+      fromVersion: "1.0.0",
+      toVersion: "1.1.0",
+      migrationId: "org.example.fresh/1.0.0-to-1.1.0",
+      apply: (data) => data,
+      owner: { uri: "https://plugin.example/fresh", key: "sha256:fresh" },
+    });
+    expect(claimed.claims.get("org.example.fresh")!.owner.key).toBe("sha256:fresh");
+    expect(() =>
+      registerMigration(claimed, {
+        subject: "org.example.fresh",
+        fromVersion: "1.1.0",
+        toVersion: "1.2.0",
+        migrationId: "evil/fresh-hijack",
+        apply: hijack,
+        owner: SQUATTER,
+      }),
+    ).toThrowError(kernelError("LC_NAMESPACE_COLLISION"));
+  });
+
+  /**
+   * M38 (condition C4).
+   *
+   * Uninstalling a plugin removed its schemas but left its migration
+   * callbacks live, so reinstalling schemas alone silently reactivated the old
+   * plugin's executable code. The uninstall must leave the unavailable path.
+   */
+  it("M38 (C4): uninstall removes the namespace's migrations, not just its schemas", () => {
+    const registry = referenceRegistry();
+    const owner = registry.claims.get(AUDIT)!.owner;
+    expect(registry.migrations.has(`${AUDIT}@1.0.0`)).toBe(true);
+
+    const uninstalled = withoutNamespace(registry, AUDIT);
+    expect(uninstalled.migrations.has(`${AUDIT}@1.0.0`)).toBe(false);
+    // The claim still survives the uninstall (unchanged rule, T14).
+    expect(uninstalled.claims.get(AUDIT)).toEqual(registry.claims.get(AUDIT));
+    // ...and the registry the caller still holds is untouched.
+    expect(registry.migrations.has(`${AUDIT}@1.0.0`)).toBe(true);
+
+    // Reinstall the schemas *only* — exactly what a fresh plugin build that
+    // ships schema documents but no migration code would do.
+    let reinstalled = registerExtension(uninstalled, AUDIT, {
+      version: "1.0.0",
+      schema: loadSchema("extensions/audit-1.0.0.json"),
+      owner,
+      current: false,
+    });
+    reinstalled = registerExtension(reinstalled, AUDIT, {
+      version: "1.1.0",
+      schema: loadSchema("extensions/audit-1.1.0.json"),
+      owner,
+      current: true,
+    });
+    expect(hasExtension(reinstalled, AUDIT, "1.0.0")).toBe(true);
+    expect(hasExtension(reinstalled, AUDIT, "1.1.0")).toBe(true);
+    expect(reinstalled.migrations.has(`${AUDIT}@1.0.0`)).toBe(false);
+
+    // The old callback must NOT run: the outcome is "no migration path", not
+    // a silent 1.0.0 -> 1.1.0 rewrite through a stale closure.
+    let thrown: unknown;
+    try {
+      migrateExtension(reinstalled, AUDIT, "1.0.0", { retentionDays: 365n });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      code: "LC_REGISTRY_INVALID",
+      message: `No migration path for extension ${AUDIT} 1.0.0->1.1.0`,
+    });
+
+    // At the compile boundary that is the required-unavailable path, and the
+    // fixture's audit envelope is required, so the compile is blocked.
+    const pkg = fullPackage();
+    const before = canonicalPackageYaml(pkg);
+    const error = blocked(pkg, reinstalled);
+    expect(error.code).toBe("LC_UNKNOWN_REQUIRED_EXTENSION");
+    expect(
+      error.diagnostics.some(
+        (item) =>
+          item.code === "LC-EXT-REQUIRED-UNAVAILABLE" &&
+          item.namespace === AUDIT &&
+          item.message === `No migration path for extension ${AUDIT} 1.0.0->1.1.0`,
+      ),
+    ).toBe(true);
+    // No object was migrated behind the block.
+    expect(
+      error.diagnostics.some(
+        (item) => item.code === "LC-EXT-MIGRATED" && item.namespace === AUDIT,
+      ),
+    ).toBe(false);
+    // ...and the still-installed registry compiles the same package cleanly,
+    // so the block is about the missing edge and nothing else.
+    expect(() => buildCompileInput(pkg, registry, TEST_TARGET)).not.toThrow();
+    expect(canonicalPackageYaml(pkg)).toBe(before);
+
+    // The same holds for a kind namespace: uninstalling `io.lesscode.domain`
+    // takes the User 1.0.0 -> 1.1.0 edge with it.
+    expect(registry.migrations.has(`${USER_KIND}@1.0.0`)).toBe(true);
+    expect(withoutNamespace(registry, "io.lesscode.domain").migrations.has(`${USER_KIND}@1.0.0`)).toBe(
+      false,
+    );
+  });
+
+  /**
+   * M39 (condition C5).
+   *
+   * `{"minLength": "100"}` used to register and then never fire: the keyword
+   * was on the allow-list, its value was not an integer, and the validator
+   * quietly skipped it. Every supported keyword's value is now type-checked at
+   * registration, so an unenforceable constraint is refused where its author
+   * can still see it.
+   */
+  it("M39 (C5): a malformed value for any supported keyword is refused at registration", () => {
+    const owner: SchemaOwner = { uri: "https://plugin.example/c5", key: "sha256:c5" };
+    const base = emptyRegistry();
+    const register = (schema: LcRecord): ExtensionRegistry =>
+      registerExtension(base, "org.example.c5", { version: "1.0.0", schema, owner });
+
+    // The reviewer's exact reproduction first.
+    expect(() => register({ type: "string", minLength: "100" })).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
+
+    const malformed: readonly (readonly [string, LcRecord])[] = [
+      // minLength: a non-negative integer count of characters.
+      ["minLength string", { type: "string", minLength: "100" }],
+      ["minLength negative", { type: "string", minLength: -1n }],
+      ["minLength float", { type: "string", minLength: 1.5 }],
+      ["minLength boolean", { type: "string", minLength: true }],
+      ["minLength null", { type: "string", minLength: null }],
+      ["minLength array", { type: "string", minLength: [1n] }],
+      ["minLength unsafe", { type: "string", minLength: 2 ** 53 }],
+      // minItems: likewise.
+      ["minItems string", { type: "array", minItems: "2" }],
+      ["minItems negative", { type: "array", minItems: -1n }],
+      ["minItems float", { type: "array", minItems: 2.5 }],
+      ["minItems null", { type: "array", minItems: null }],
+      // minimum: an integer bound (the value domain has no floats), and may
+      // be negative, so only the type is constrained.
+      ["minimum string", { type: "integer", minimum: "1" }],
+      ["minimum float", { type: "integer", minimum: 1.5 }],
+      ["minimum boolean", { type: "integer", minimum: false }],
+      ["minimum record", { type: "integer", minimum: { $ref: "x" } }],
+      // items / properties: proper schema shapes.
+      ["items scalar", { type: "array", items: "string" }],
+      ["items tuple", { type: "array", items: [{ type: "string" }] }],
+      ["items boolean", { type: "array", items: true }],
+      ["items nested malformed", { type: "array", items: { type: "string", minLength: "1" } }],
+      ["properties array", { type: "object", properties: ["v"] }],
+      ["properties scalar child", { type: "object", properties: { v: "string" } }],
+      ["properties nested malformed", { type: "object", properties: { v: { minItems: "2" } } }],
+      // required: unique property names.
+      ["required string", { type: "object", required: "v" }],
+      ["required non-string member", { type: "object", required: ["v", 1n] }],
+      ["required duplicate", { type: "object", required: ["v", "v"] }],
+      // enum: a non-empty array of alternatives.
+      ["enum scalar", { type: "string", enum: "a" }],
+      ["enum record", { type: "string", enum: { a: 1n } }],
+      ["enum empty", { type: "string", enum: [] }],
+      // additionalProperties: the boolean form only.
+      ["additionalProperties schema", { type: "object", additionalProperties: { type: "string" } }],
+      ["additionalProperties string", { type: "object", additionalProperties: "false" }],
+      // type: one supported type name.
+      ["type array form", { type: ["string", "null"] }],
+      ["type unsupported", { type: "number" }],
+      ["type non-string", { type: 1n }],
+      // pattern: a usable regular expression.
+      ["pattern non-string", { type: "string", pattern: 5n }],
+      ["pattern unparsable", { type: "string", pattern: "([" }],
+      // annotations still have a fixed shape.
+      ["$schema non-string", { $schema: 1n, type: "object" }],
+      ["$id non-string", { $id: ["x"], type: "object" }],
+      ["title non-string", { title: 1n, type: "object" }],
+      ["description non-string", { description: null, type: "object" }],
+    ];
+    for (const [label, schema] of malformed) {
+      expect(() => register(schema), label).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+      // Nothing malformed ever reaches the store.
+      expect(hasExtension(base, "org.example.c5", "1.0.0"), label).toBe(false);
+    }
+
+    // The well-formed spelling of every one of those keywords registers, and
+    // — the point of the fix — actually fires. A rejection that also rejected
+    // the correct spelling would be no better than the silent skip.
+    const good: LcRecord = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      $id: "https://example.test/c5",
+      title: "C5",
+      description: "every supported keyword, correctly spelled",
+      type: "object",
+      additionalProperties: false,
+      required: ["name", "count", "tags", "mode"],
+      properties: {
+        name: { type: "string", minLength: 3n, pattern: "^[a-z]+$" },
+        count: { type: "integer", minimum: -5n },
+        tags: { type: "array", minItems: 2n, items: { type: "string" } },
+        mode: { type: "string", enum: ["a", "b"] },
+      },
+    };
+    const registry = register(good);
+    const valid: LcRecord = { name: "abc", count: -5n, tags: ["x", "y"], mode: "a" };
+    expect(() => validateExtension(registry, "org.example.c5", "1.0.0", valid)).not.toThrow();
+    for (const [label, patch] of [
+      ["minLength", { name: "ab" }],
+      ["pattern", { name: "ABC" }],
+      ["minimum", { count: -6n }],
+      ["minItems", { tags: ["x"] }],
+      ["items", { tags: ["x", 1n] }],
+      ["enum", { mode: "c" }],
+      ["type", { count: "5" }],
+      ["additionalProperties", { extra: 1n }],
+    ] as const) {
+      expect(
+        () => validateExtension(registry, "org.example.c5", "1.0.0", { ...valid, ...patch }),
+        label,
+      ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    }
+    // `required` fires too, without the mutated key present at all.
+    const { name, ...withoutName } = valid;
+    void name;
+    expect(() =>
+      validateExtension(registry, "org.example.c5", "1.0.0", withoutName),
+    ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+  });
+
+  /**
+   * M40 (condition C6).
+   *
+   * `CompileBlockedError.code` is documented as the mapped code of the *first*
+   * blocking diagnostic — a stable primary failure, not an exhaustive answer.
+   * This pins that documented relationship so the two views can never drift
+   * apart.
+   */
+  it("M40 (C6): `code` is the first blocking diagnostic's mapped code, `blockingCodes` is exhaustive", () => {
+    // The documented mapping, restated here so a change to it has to be made
+    // twice, deliberately.
+    const mapped: Readonly<Record<string, KernelErrorCode>> = {
+      "LC-EXT-REQUIRED-UNAVAILABLE": "LC_UNKNOWN_REQUIRED_EXTENSION",
+      "LC-KIND-SCHEMA-UNAVAILABLE": "LC_UNAVAILABLE_KIND_VERSION",
+      "LC-REF-KIND-MISMATCH": "LC_REF_KIND_MISMATCH",
+      "LC-REF-MISSING": "LC_REF_MISSING",
+    };
+
+    // A mutation that blocks for two *different* reasons at once: re-kinding
+    // an object makes its own kind unavailable and invalidates every typed
+    // edge that pointed at the old kind.
+    const pkg = fullPackage();
+    const foreign = withObject(pkg, USER, (object) => ({
+      ...object,
+      kind: "org.example.other/Thing",
+    }));
+    const error = blocked(foreign, referenceRegistry());
+
+    const distinct = new Set<DiagnosticCode>(error.blockingCodes);
+    expect(distinct.size).toBeGreaterThan(1);
+    expect(error.code).toBe(mapped[error.blockingCodes[0]!]);
+
+    // blockingCodes is exactly the error-severity diagnostics, in order.
+    expect(error.blockingCodes).toEqual(
+      error.diagnostics.filter((item) => item.severity === "error").map((item) => item.code),
+    );
+    // ...and it is a strict subset of `diagnostics`, which also carries the
+    // non-blocking records a caller needs to report to a human.
+    expect(error.diagnostics.length).toBeGreaterThan(error.blockingCodes.length);
+
+    // The primary code is stable: same package, same registry, same answer.
+    expect(blocked(foreign, referenceRegistry()).code).toBe(error.code);
+  });
+
+  const OPAQUE_NS = "org.example.opaque";
+
+  /**
+   * A canonical single-object package whose object carries one opaque
+   * extension payload. `dataLines` is the payload mapping, indented to eight
+   * spaces; everything else is the same demo package `packageSource` builds.
+   */
+  const extensionPackageSource = (dataLines: string): string => `---
+"irVersion": "1.0.0"
+"objects":
+- "body": {}
+  "extensions":
+    "${OPAQUE_NS}":
+      "data":
+${dataLines}
+      "required": false
+      "version": "1.0.0"
+  "id": "${DEMO_OBJECT_ID}"
+  "kind": "io.lesscode.domain/Demo"
+  "lifecycle": "active"
+  "module": "lc:module:demo"
+  "name": "Demo"
+  "refs": []
+  "schemaVersion": "1.0.0"
+"package":
+  "extensions": {}
+  "id": "${DEMO_PACKAGE_ID}"
+  "name": "Demo"
+  "version": "1.0.0"
+`;
+
+  /** Two typed references as YAML, indented to `pad`, authored unsorted. */
+  const unsortedRefsYaml = (pad: string): string =>
+    [
+      `${pad}"refs":`,
+      `${pad}- "expectedKind": "k"`,
+      `${pad}  "required": true`,
+      `${pad}  "role": "z"`,
+      `${pad}  "target": "t"`,
+      `${pad}- "expectedKind": "k"`,
+      `${pad}  "required": true`,
+      `${pad}  "role": "a"`,
+      `${pad}  "target": "t"`,
+    ].join("\n");
+
+  /** The demo package with its single object's `body` replaced. */
+  const withBody = (body: LcRecord): KernelPackage => {
+    const pkg = validPackage();
+    return { ...pkg, objects: [{ ...pkg.objects[0]!, body }] };
+  };
+
+  /** The demo package with one opaque extension payload on its single object. */
+  const withExtensionData = (data: LcRecord): KernelPackage => {
+    const pkg = validPackage();
+    return {
+      ...pkg,
+      objects: [
+        {
+          ...pkg.objects[0]!,
+          extensions: { [OPAQUE_NS]: { version: "1.0.0", required: false, data } },
+        },
+      ],
+    };
+  };
+
+  /** Every branded-package route that must run full kernel validation. */
+  const PACKAGE_ENTRY_POINTS: readonly [string, (pkg: KernelPackage) => unknown][] = [
+    ["packageSemanticHash", (pkg) => packageSemanticHash(pkg)],
+    ["packageSourceHash", (pkg) => packageSourceHash(pkg)],
+    ["canonicalPackageYaml", (pkg) => canonicalPackageYaml(pkg)],
+  ];
+
+  /** The message of the rejection `run` must raise, or a test failure. */
+  const rejectionMessage = (run: () => unknown): string => {
+    try {
+      run();
+    } catch (error) {
+      expect(error).toEqual(kernelError("LC_ENVELOPE_INVALID"));
+      return (error as Error).message;
+    }
+    return expect.unreachable("expected LC_ENVELOPE_INVALID");
+  };
+
+  /**
+   * Assert every hash/emission route refuses this hand-built graph, and that
+   * each rejection names `path` and the reason.
+   */
+  const rejectsPackageEverywhere = (pkg: KernelPackage, path: string): void => {
+    for (const [name, entry] of PACKAGE_ENTRY_POINTS) {
+      const message = rejectionMessage(() => entry(pkg));
+      expect(message, name).toContain(path);
+      expect(message, name).toContain('reserved key name "refs"');
+    }
+  };
+
+  /**
+   * M41 (condition C1 — the orchestrator's layered ruling).
+   *
+   * M35 pins what the *raw value layer* does: `normalizeValue` sorts every
+   * list under a key named `refs`, document-wide, because that is what the
+   * reference does (`canonical.py:199`) and because the recorded
+   * `graph/refs-order` golden is a root-level `$.refs` recorded sorted. That
+   * layer keeps full reference parity and M35 stays exactly as it is.
+   *
+   * This case pins the other half of the ruling: the *kernel package*
+   * boundary rejects a map key named exactly `refs` anywhere other than the
+   * kernel object reference list `$.objects[].refs`, with
+   * `LC_ENVELOPE_INVALID`. Silently reordering an author's domain-owned list
+   * on the way to a semantic hash is the failure mode being closed, and the
+   * kernel cannot close it by narrowing normalization without contradicting
+   * an immutable golden — so it fails closed at the narrower, authored
+   * surface instead, exactly as the strict YAML reader profile does.
+   *
+   * The rejection lives in `toKernelPackage`, the sole constructor of a
+   * validated package, so `parseKernelPackage`, `loadSourceTree`,
+   * `ensureValidated` and every package hash inherit it.
+   */
+  it("M41 (C1): the package boundary reserves the key name `refs` outside $.objects[].refs", () => {
+    // (a) An extension data payload field named `refs` — at parse...
+    const extensionSource = extensionPackageSource(unsortedRefsYaml("        "));
+    expect(
+      rejectionMessage(() => parseKernelPackage(extensionSource)),
+      "parse :: extension payload",
+    ).toContain(`$.objects[0].extensions.${OPAQUE_NS}.data.refs`);
+    // ...and on a graph built by hand and handed straight to a hash.
+    rejectsPackageEverywhere(
+      withExtensionData({ refs: unsortedRefs() }),
+      `$.objects[0].extensions.${OPAQUE_NS}.data.refs`,
+    );
+
+    // (b) A domain body field named `refs` — the same, at both routes.
+    const bodySource = packageSource(unsortedRefsYaml("    "));
+    expect(rejectionMessage(() => parseKernelPackage(bodySource)), "parse :: body").toContain(
+      "$.objects[0].body.refs",
+    );
+    rejectsPackageEverywhere(withBody({ refs: unsortedRefs() }), "$.objects[0].body.refs");
+
+    // ...and on the multi-file authoring route, which is how an author would
+    // realistically introduce the field in the first place.
+    const root = mkdtempSync(join(tmpdir(), "lc-ir-kernel-m41-"));
+    try {
+      mkdirSync(join(root, "objects"), { recursive: true });
+      writeFileSync(
+        join(root, "package.yaml"),
+        [
+          `---`,
+          `"irVersion": "1.0.0"`,
+          `"package":`,
+          `  "extensions": {}`,
+          `  "id": "${DEMO_PACKAGE_ID}"`,
+          `  "name": "Demo"`,
+          `  "version": "1.0.0"`,
+          ``,
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(root, "objects", "demo.yaml"),
+        [
+          `---`,
+          `"body":`,
+          unsortedRefsYaml("  "),
+          `"extensions": {}`,
+          `"id": "${DEMO_OBJECT_ID}"`,
+          `"kind": "io.lesscode.domain/Demo"`,
+          `"lifecycle": "active"`,
+          `"module": "lc:module:demo"`,
+          `"name": "Demo"`,
+          `"refs": []`,
+          `"schemaVersion": "1.0.0"`,
+          ``,
+        ].join("\n"),
+      );
+      expect(rejectionMessage(() => loadSourceTree(root)), "loadSourceTree").toContain(
+        "$.objects[0].body.refs",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+
+    // ...at any depth inside domain-owned data, since normalization reorders
+    // at any depth.
+    rejectsPackageEverywhere(
+      withBody({ section: { rows: [{ refs: unsortedRefs() }] } }),
+      "$.objects[0].body.section.rows[0].refs",
+    );
+
+    // (c) The kernel object reference list itself is untouched. The empty
+    // case parses...
+    expect(() => parseKernelPackage(packageSource())).not.toThrow();
+    // ...and so does the shared P28-A fixture, whose objects carry genuinely
+    // populated reference lists — this is what gives the case teeth.
+    const fixture = fullPackage();
+    expect(objectById(fixture, "lc:object:purchase-request-001").refs.length).toBeGreaterThan(1);
+    expect(() => packageSemanticHash(fixture)).not.toThrow();
+    expect(() => canonicalPackageYaml(fixture)).not.toThrow();
+
+    // (d) The rule is the *exact* key name. Neighbouring names are ordinary
+    // domain fields: they are accepted, and — the point of the exercise —
+    // their authored order survives into the canonical emission.
+    const neighbours = withBody({
+      refsList: [{ role: "z" }, { role: "a" }],
+      Refs: [{ role: "z" }, { role: "a" }],
+      notRefs: [{ role: "z" }, { role: "a" }],
+    });
+    expect(() => packageSemanticHash(neighbours)).not.toThrow();
+    const emitted = canonicalPackageYaml(neighbours);
+    for (const field of ["refsList", "Refs", "notRefs"]) {
+      const at = emitted.indexOf(`"${field}"`);
+      expect(at, field).toBeGreaterThan(-1);
+      expect(emitted.slice(at).indexOf('"z"'), field).toBeLessThan(
+        emitted.slice(at).indexOf('"a"'),
+      );
+    }
+
+    // (e) The raw value layer is deliberately unaffected. This is the
+    // cross-assertion that pins the *divergence itself*: one and the same
+    // value is sorted by the value layer and refused by the package
+    // boundary. See the ruling in `src/normalize.ts` and the rationale at
+    // the rejection site in `src/graph.ts`; M35 pins the value layer against
+    // the recorded reference golden and must keep passing unchanged.
+    const sameShape: LcRecord = { refs: unsortedRefs() };
+    expect(rolesAt(normalizeValue(sameShape), ["refs"])).toEqual(["a", "z"]);
+    expect(() => packageSemanticHash(withBody(sameShape))).toThrowError(
+      kernelError("LC_ENVELOPE_INVALID"),
+    );
+    // The value layer's document-wide rule is untouched even at the exact
+    // path the package boundary reserves.
+    expect(
+      rolesAt(normalizeValue({ objects: [{ id: "lc:object:z", refs: unsortedRefs() }] }), [
+        "objects",
+        "0",
+        "refs",
+      ]),
+    ).toEqual(["a", "z"]);
   });
 });

@@ -182,10 +182,26 @@ function summarize(diagnostics: readonly Diagnostic[]): string {
  * Compilation is blocked while the canonical source stays preservable
  * (P3-C-002, deny-by-default).
  *
- * The {@link KernelError.code} is the taxonomy code of the *first* blocking
- * diagnostic in deterministic diagnostic order, so a caller that only
- * branches on codes still gets a stable, specific answer; `diagnostics`
- * carries the complete picture, warnings and info records included.
+ * ### What `code` means
+ *
+ * A blocked compile generally has *several* reasons. `KernelError.code` is,
+ * by design, exactly one of them: the {@link BLOCKING_CODES} mapping of the
+ * **first blocking diagnostic** in the deterministic diagnostic order
+ * (package extensions, then objects by stable ID, then each object's
+ * references and extensions). It is therefore the *primary failure* — stable
+ * for a given package and registry, specific enough to branch on, and never
+ * a synthetic "something went wrong" code that would tell a caller nothing.
+ *
+ * It is deliberately **not** exhaustive, and callers must not read it as
+ * "this is the only problem":
+ *
+ * - {@link blockingCodes} lists every blocking diagnostic identifier, in the
+ *   same order — use it to decide whether a fix is complete;
+ * - {@link diagnostics} carries the complete picture, warnings and info
+ *   records included — use it to report to a human.
+ *
+ * The single-code and the exhaustive views cannot disagree: `code` is always
+ * the mapping of `blockingCodes[0]`.
  */
 export class CompileBlockedError extends KernelError {
   readonly diagnostics: readonly Diagnostic[];
