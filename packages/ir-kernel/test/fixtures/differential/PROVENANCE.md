@@ -26,9 +26,14 @@ python3 -m venv /tmp/lc-ref-venv
 Both steps are byte-reproducible: re-running them over the committed inputs
 reproduces the committed outputs exactly (verified).
 
-- **Seed**: `0x1F3F0D21` (`523372833`), recorded in `corpus.json.seed` and
+- **Seed**: `0x1F3F0D21` (`524225825`), recorded in `corpus.json.seed` and
   echoed in `golden.json.seed`. Changing the seed invalidates every golden
-  output.
+  output. (Decimal corrected 2026-08-30: this line previously read
+  `523372833`, a transcription error in this provenance note only. The
+  hexadecimal spelling is authoritative — it is the literal in
+  `../../tools/generate-differential-corpus.mjs` — and `0x1F3F0D21` is
+  `524225825`, which is what both `corpus.json` and `golden.json` already
+  record. No generated artefact changed.)
 - **PRNG**: `mulberry32`, implemented inline in the generator. No clock, no
   environment, no host collation, no external dependency.
 

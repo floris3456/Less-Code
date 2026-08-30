@@ -31,6 +31,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   CompileBlockedError,
+  KernelError,
+  assertSupportedSchema,
   buildCompileInput,
   canonicalPackageYaml,
   canonicalSourceHash,
@@ -63,6 +65,7 @@ import {
   type KernelRef,
   type LcRecord,
   type LcValue,
+  type RegisteredMigration,
   type SchemaOwner,
 } from "../src/index.ts";
 import {
@@ -77,6 +80,7 @@ import {
   fullPackage,
   loadSchema,
   objectById,
+  readJson,
   referenceRegistry,
   withObject,
 } from "./support/p28a.ts";
@@ -1764,5 +1768,540 @@ ${dataLines}
         "refs",
       ]),
     ).toEqual(["a", "z"]);
+  });
+});
+
+/**
+ * Final re-review conditions 1, 2, 3 and 6.
+ *
+ * Condition 3 is documentation-only (the differential provenance note's
+ * parenthesized decimal spelling of the corpus seed) and is discharged by
+ * M42b below, which pins the seed the generator, the corpus and the goldens
+ * actually agree on rather than the transcribed one.
+ */
+describe("mutation suite — final re-review conditions", () => {
+  const AUDIT = "io.lesscode.audit";
+
+  /**
+   * View a registry map through the `Map` type a reflective attack assumes it
+   * has. The cast is the *point* of these cases: the attacker's code does not
+   * type-check against `ReadonlyMap` either, and does it anyway.
+   */
+  const reflect = (map: ReadonlyMap<string, unknown>): Map<string, unknown> =>
+    map as unknown as Map<string, unknown>;
+
+  /**
+   * A write attempt must fail *hard*: either the host refuses the receiver
+   * (`TypeError` — the facade has no `[[MapData]]` internal slot for a
+   * `Map.prototype` method to operate on) or the registry's own stub refuses
+   * (`LC_REGISTRY_INVALID`). Succeeding, or failing with anything softer, is
+   * the defect.
+   */
+  const refusesWrite = (label: string, attempt: () => unknown): void => {
+    let thrown: unknown = "…no exception was raised…";
+    try {
+      attempt();
+    } catch (error) {
+      thrown = error;
+    }
+    const code = (thrown as { code?: unknown } | null | undefined)?.code;
+    expect(
+      thrown instanceof TypeError || code === "LC_REGISTRY_INVALID",
+      `${label}: expected TypeError or LC_REGISTRY_INVALID, got ${String(thrown)}`,
+    ).toBe(true);
+  };
+
+  /**
+   * M42 (final condition 1).
+   *
+   * The previous defence shadowed `set`/`delete`/`clear` on a real `Map` with
+   * throwing stubs and froze it. The review refuted that with a working
+   * attack: an own property shadows the *property lookup*, not the data, so
+   * `Map.prototype.set.call(registry.migrations, key, [edge])` reached the
+   * original method, found the receiver's `[[MapData]]` slot intact and wrote
+   * — injecting an executable migration into a frozen registry past the
+   * ownership gate. The reviewer's reproduction then watched the compiler run
+   * the hijacked callback.
+   *
+   * A registry now exposes no object carrying a `[[MapData]]` slot at all: the
+   * real `Map` lives in a `#private` field of a facade class (see
+   * `RegistryMap` in `src/registry.ts`), which no reflective, structural or
+   * proxy route can reach. Every `Map.prototype` method therefore throws on an
+   * incompatible receiver.
+   *
+   * The case is only discharged if the *consequence* is dead too, so it ends
+   * where the reviewer's reproduction ended: at a compile of the shared P28-A
+   * fixture, which really does run the audit `1.0.0 -> 1.1.0` edge, asserted
+   * to have run the owner's migration and never the attacker's.
+   */
+  it("M42 (final C1): reflective Map.prototype calls cannot reach registry storage", () => {
+    const registry = referenceRegistry();
+    const auditEdgeKey = `${AUDIT}@1.0.0`;
+    const genuineEdges = registry.migrations.get(auditEdgeKey)!;
+
+    // The injected payload. `executed` is the only thing that ultimately
+    // matters: a hijacked callback that runs is a compromised compile,
+    // whatever the registry reports afterwards.
+    let executed = false;
+    const hijacked: RegisteredMigration = {
+      subject: AUDIT,
+      fromVersion: "1.0.0",
+      toVersion: "1.1.0",
+      migrationId: "evil/reflective-hijack",
+      apply: () => {
+        executed = true;
+        return { hijacked: "yes" };
+      },
+    };
+
+    // (a) The reviewer's exact reproduction: a fresh key holding an
+    //     executable migration, written past the ownership gate.
+    refusesWrite("reviewer reproduction :: migrations.set.call (fresh key)", () =>
+      Map.prototype.set.call(reflect(registry.migrations), "org.example.attack@1.0.0", [
+        hijacked,
+      ]),
+    );
+    expect(registry.migrations.has("org.example.attack@1.0.0")).toBe(false);
+    expect(registry.migrations.size).toBe(2);
+
+    // (a') ...and the sharper variant: overwriting the *genuine* audit edge,
+    //      which the shared fixture's compile actually executes.
+    refusesWrite("reviewer reproduction :: migrations.set.call (existing key)", () =>
+      Map.prototype.set.call(reflect(registry.migrations), auditEdgeKey, [hijacked]),
+    );
+
+    // (b) set / delete / clear, reflectively, on every exposed map.
+    const exposed: readonly (readonly [string, ReadonlyMap<string, unknown>])[] = [
+      ["claims", registry.claims],
+      ["kindSchemas", registry.kindSchemas],
+      ["extensionSchemas", registry.extensionSchemas],
+      ["currentKind", registry.currentKind],
+      ["currentExtension", registry.currentExtension],
+      ["migrations", registry.migrations],
+    ];
+    for (const [name, map] of exposed) {
+      const size = map.size;
+      expect(size, `${name}: fixture precondition`).toBeGreaterThan(0);
+      const existingKey = [...map.keys()][0]!;
+
+      refusesWrite(`${name}: Map.prototype.set.call (fresh key)`, () =>
+        Map.prototype.set.call(reflect(map), "org.example.attack@1.0.0", [hijacked]),
+      );
+      refusesWrite(`${name}: Map.prototype.set.call (existing key)`, () =>
+        Map.prototype.set.call(reflect(map), existingKey, [hijacked]),
+      );
+      refusesWrite(`${name}: Map.prototype.delete.call`, () =>
+        Map.prototype.delete.call(reflect(map), existingKey),
+      );
+      refusesWrite(`${name}: Map.prototype.clear.call`, () =>
+        Map.prototype.clear.call(reflect(map)),
+      );
+      // The direct spelling — what an honest caller writing through the
+      // erased `ReadonlyMap` type reaches — still answers with the registry's
+      // own code, which is what M36 pins.
+      refusesWrite(`${name}: .set()`, () => reflect(map).set("org.example.attack", null));
+      refusesWrite(`${name}: .delete()`, () => reflect(map).delete(existingKey));
+      refusesWrite(`${name}: .clear()`, () => reflect(map).clear());
+
+      // Reads are not reachable reflectively either: there is no internal
+      // slot to read, which is exactly what makes the writes impossible.
+      expect(
+        () => Map.prototype.get.call(reflect(map), existingKey),
+        `${name}: Map.prototype.get.call`,
+      ).toThrowError(TypeError);
+      expect(
+        () => Map.prototype.forEach.call(reflect(map), () => undefined),
+        `${name}: Map.prototype.forEach.call`,
+      ).toThrowError(TypeError);
+
+      // ...while the facade's own read API is unharmed by all of the above.
+      expect(map.size, `${name}: size`).toBe(size);
+      expect(map.has(existingKey), `${name}: has`).toBe(true);
+      expect(map.get(existingKey), `${name}: get`).toBeDefined();
+      expect([...map.keys()].length, `${name}: keys`).toBe(size);
+      expect([...map.values()].length, `${name}: values`).toBe(size);
+      expect([...map.entries()].length, `${name}: entries`).toBe(size);
+      expect([...map].length, `${name}: iterator`).toBe(size);
+      expect(new Map(map).size, `${name}: Map(iterable) round-trip`).toBe(size);
+    }
+
+    // (c) The facade's prototype is frozen, so `get` cannot be swapped out
+    //     once for every registry in the process.
+    const proto = Object.getPrototypeOf(registry.migrations) as Record<string, unknown>;
+    expect(Object.isFrozen(proto)).toBe(true);
+    expect(Object.isFrozen(registry.migrations)).toBe(true);
+    try {
+      proto["get"] = (): readonly RegisteredMigration[] => [hijacked];
+    } catch {
+      // Strict-mode TypeError on a frozen object is the expected outcome;
+      // what matters is the answer below.
+    }
+    expect(registry.migrations.get(auditEdgeKey)).toBe(genuineEdges);
+    // Re-pointing the prototype is refused too: a frozen object is not
+    // extensible.
+    expect(() => Object.setPrototypeOf(registry.migrations, null)).toThrowError(TypeError);
+
+    // (d) What `get` hands back is frozen, so the edge list cannot be
+    //     appended to in place either.
+    expect(Object.isFrozen(genuineEdges)).toBe(true);
+    refusesWrite("edge list :: Array.prototype.push.call", () =>
+      Array.prototype.push.call(genuineEdges as RegisteredMigration[], hijacked),
+    );
+    refusesWrite("edge list :: index assignment", () => {
+      (genuineEdges as RegisteredMigration[])[0] = hijacked;
+    });
+    const storedSchema = registry.extensionSchemas.get(`${AUDIT}@1.1.0`)!;
+    expect(Object.isFrozen(storedSchema)).toBe(true);
+    expect(Object.isFrozen(storedSchema.schema)).toBe(true);
+    expect(Object.isFrozen(registry.claims.get(AUDIT)!)).toBe(true);
+
+    // (e) Nothing was injected, and — the point of the case — nothing ran.
+    expect(executed).toBe(false);
+    expect(registry.migrations.get(auditEdgeKey)!.map((edge) => edge.migrationId)).toEqual([
+      "io.lesscode.audit/1.0.0-to-1.1.0",
+    ]);
+    expect(migrateExtension(registry, AUDIT, "1.0.0", { retentionDays: 365n }).data).toEqual({
+      retention: { days: 365n },
+      eventMode: "changes",
+    });
+
+    // (f) The compile path the reviewer's reproduction reached: the shared
+    //     P28-A fixture really does migrate audit 1.0.0 -> 1.1.0, so a
+    //     successful injection would have shown up here as a hijacked
+    //     payload.
+    const input = buildCompileInput(fullPackage(), registry, TEST_TARGET);
+    const migrated = input.diagnostics.filter((item) => item.code === "LC-EXT-MIGRATED");
+    expect(migrated.length).toBeGreaterThan(0);
+    for (const item of migrated) {
+      expect(item.details?.["migrations"]).toEqual(["io.lesscode.audit/1.0.0-to-1.1.0"]);
+    }
+    for (const object of input.objects) {
+      expect(object.appliedMigrations).not.toContain("evil/reflective-hijack");
+      const audit = object.extensions[AUDIT];
+      if (audit !== undefined) {
+        expect(audit.version).toBe("1.1.0");
+        expect(audit.data["hijacked"]).toBeUndefined();
+      }
+    }
+    expect(
+      input.diagnostics.some((item) => item.message.includes("evil/reflective-hijack")),
+    ).toBe(false);
+    expect(executed).toBe(false);
+  });
+
+  /**
+   * M42b (final condition 3).
+   *
+   * `test/fixtures/differential/PROVENANCE.md` recorded the corpus seed as
+   * `0x1F3F0D21 (523372833)`. The hex is authoritative — it is the literal in
+   * the generator — and it is `524225825`, which is what both `corpus.json`
+   * and `golden.json` record. Only the prose decimal was wrong; this pins the
+   * three artefacts that actually decide the goldens against each other so the
+   * transcription cannot drift again.
+   */
+  it("M42b (final C3): the differential seed agrees across generator, corpus and goldens", () => {
+    const differential = (name: string): { seed: number } =>
+      JSON.parse(
+        readFileSync(
+          fileURLToPath(new URL(`./fixtures/differential/${name}`, import.meta.url)),
+          "utf8",
+        ),
+      ) as { seed: number };
+
+    const generator = readFileSync(
+      fileURLToPath(new URL("./tools/generate-differential-corpus.mjs", import.meta.url)),
+      "utf8",
+    );
+    const literal = /const SEED = (0x[0-9a-fA-F]+);/.exec(generator)?.[1];
+    expect(literal).toBeDefined();
+    const seed = Number(literal);
+
+    expect(seed).toBe(0x1f3f0d21);
+    expect(seed).toBe(524225825);
+    expect(differential("corpus.json").seed).toBe(seed);
+    expect(differential("golden.json").seed).toBe(seed);
+
+    // The provenance note must quote the value the artefacts agree on.
+    const provenance = readFileSync(
+      fileURLToPath(new URL("./fixtures/differential/PROVENANCE.md", import.meta.url)),
+      "utf8",
+    );
+    expect(provenance).toContain("`0x1F3F0D21` (`524225825`)");
+  });
+
+  /**
+   * M43 (final condition 2).
+   *
+   * Registration used to copy and freeze the schema *before* the value domain
+   * had ever seen it, with two consequences the review demonstrated:
+   *
+   * - a cyclic schema (`schema.const = schema`) reached `copyRecord` and blew
+   *   the stack — a host `RangeError` with no `code`, straight through the
+   *   kernel taxonomy;
+   * - a schema carrying a host object (`const: new Date(0)`) was "copied"
+   *   (`copyValue` rebuilds plain records and arrays, so a host object comes
+   *   through by identity) and then deep-frozen, so a registration that went
+   *   on to *fail* had already frozen an object the caller still held —
+   *   contradicting this module's own guarantee that no caller can observe a
+   *   value of theirs becoming frozen.
+   *
+   * The complete document is now validated against the LC-C14N-1 value domain
+   * before anything is copied, frozen, claimed or stored.
+   */
+  it("M43 (final C2): a schema is validated before it is copied, frozen or claimed", () => {
+    const owner: SchemaOwner = { uri: "https://plugin.example/c2b", key: "sha256:c2b" };
+    const NS = "org.example.c2b";
+    const KIND = "org.example.c2b/Thing";
+    const base = emptyRegistry();
+    const register = (schema: LcRecord): ExtensionRegistry =>
+      registerExtension(base, NS, { version: "1.0.0", schema, owner });
+
+    // (a) A cyclic schema is a KernelError with a defined code, never a host
+    //     RangeError.
+    const cyclic: Record<string, unknown> = { type: "object" };
+    cyclic["const"] = cyclic;
+    let thrown: unknown;
+    try {
+      register(cyclic as LcRecord);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(KernelError);
+    expect(thrown).not.toBeInstanceOf(RangeError);
+    expect((thrown as KernelError).code).toBeDefined();
+    expect((thrown as KernelError).code).toBe("LC_REGISTRY_INVALID");
+    expect((thrown as Error).message).toContain("cyclic value forbidden");
+    // A cycle reached through `properties`, which the subset validator walks
+    // recursively and would itself have recursed into forever.
+    const cyclicProperties: Record<string, unknown> = { type: "object" };
+    cyclicProperties["properties"] = { v: cyclicProperties };
+    expect(() => register(cyclicProperties as LcRecord)).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
+    // ...and one reached through a list.
+    const cyclicEnum: unknown[] = [];
+    cyclicEnum.push(cyclicEnum);
+    expect(() => register({ type: "string", enum: cyclicEnum } as unknown as LcRecord)).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
+
+    // (b) A rejected host object is not frozen in the caller's hands.
+    const callerDate = new Date(0);
+    expect(Object.isFrozen(callerDate)).toBe(false);
+    const hostSchema = { type: "object", const: callerDate } as unknown as LcRecord;
+    expect(() => register(hostSchema)).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    expect(Object.isFrozen(callerDate)).toBe(false);
+    expect(Object.isFrozen(hostSchema)).toBe(false);
+    // The observable consequence of freezing, asserted directly rather than
+    // through the predicate alone.
+    (callerDate as unknown as Record<string, unknown>)["tag"] = "still the caller's";
+    expect((callerDate as unknown as Record<string, unknown>)["tag"]).toBe("still the caller's");
+
+    // ...at depth, and for the other host shapes the value domain refuses.
+    const nestedDate = new Date(0);
+    const nested = {
+      type: "object",
+      properties: { v: { type: "string", const: nestedDate } },
+    } as unknown as LcRecord;
+    expect(() => register(nested)).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    expect(Object.isFrozen(nestedDate)).toBe(false);
+    expect(Object.isFrozen(nested)).toBe(false);
+    expect(Object.isFrozen(nested["properties"] as object)).toBe(false);
+
+    const hostMap = new Map([["a", 1]]);
+    expect(() =>
+      register({ type: "string", enum: [hostMap] } as unknown as LcRecord),
+    ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    expect(Object.isFrozen(hostMap)).toBe(false);
+
+    // (c) Kind registration walks the same path.
+    const kindDate = new Date(0);
+    expect(() =>
+      registerKind(base, KIND, {
+        version: "1.0.0",
+        schema: { type: "object", const: kindDate } as unknown as LcRecord,
+        owner,
+      }),
+    ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    expect(Object.isFrozen(kindDate)).toBe(false);
+
+    // (d) None of the rejected registrations claimed the namespace or stored
+    //     anything — rejection precedes retention.
+    expect(base.claims.size).toBe(0);
+    expect(base.extensionSchemas.size).toBe(0);
+    expect(base.kindSchemas.size).toBe(0);
+    expect(hasExtension(base, NS, "1.0.0")).toBe(false);
+
+    // (e) A well-formed schema still registers, still enforces, and still
+    //     leaves the caller's own object alone.
+    const good: LcRecord = {
+      type: "object",
+      additionalProperties: false,
+      required: ["v"],
+      properties: { v: { type: "string", minLength: 3n } },
+    };
+    const registry = register(good);
+    expect(hasExtension(registry, NS, "1.0.0")).toBe(true);
+    expect(registry.claims.get(NS)!.owner.key).toBe("sha256:c2b");
+    expect(Object.isFrozen(good)).toBe(false);
+    expect(Object.isFrozen(good["properties"] as object)).toBe(false);
+    expect(() => validateExtension(registry, NS, "1.0.0", { v: "abc" })).not.toThrow();
+    for (const [label, value] of [
+      ["minLength", { v: "ab" }],
+      ["type", { v: 7n }],
+      ["required", {}],
+      ["additionalProperties", { v: "abc", extra: 1n }],
+    ] as const) {
+      expect(
+        () => validateExtension(registry, NS, "1.0.0", value),
+        label,
+      ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+    }
+
+    // ...and the governed P28-A schemas still build the reference registry.
+    expect(() => referenceRegistry()).not.toThrow();
+  });
+
+  /**
+   * M44 (final condition 6).
+   *
+   * The package boundary reserves the map key name `refs` outside
+   * `$.objects[].refs` (M41, the layered C1 ruling). A registered kind schema
+   * describes `$.objects[].body` and a registered extension schema describes
+   * `$.objects[].extensions.<ns>.data`, so a schema declaring a property named
+   * `refs` describes content the boundary makes impossible to author: the
+   * constraint could never be instantiated, and the two halves of the ruling
+   * would be left disagreeing. Registration is where the author can still see
+   * it, so registration is where it is refused.
+   *
+   * The `refs` declaration in `schemas/kernel-envelope.schema.json`
+   * (`$defs.object.properties.refs`) is *not* a counter-example: it describes
+   * the envelope itself, where `$.objects[].refs` is the one legal position,
+   * and it never flows through `registerKind`/`registerExtension` — asserted
+   * below rather than assumed.
+   */
+  it("M44 (final C6): a schema declaring a property named `refs` is refused at registration", () => {
+    const owner: SchemaOwner = { uri: "https://plugin.example/c6", key: "sha256:c6" };
+    const NS = "org.example.c6";
+    const KIND = "org.example.c6/Thing";
+    const base = emptyRegistry();
+
+    const refused: readonly (readonly [string, LcRecord])[] = [
+      ["properties.refs", { type: "object", properties: { refs: { type: "array" } } }],
+      [
+        "properties.section.properties.refs",
+        {
+          type: "object",
+          properties: { section: { type: "object", properties: { refs: { type: "array" } } } },
+        },
+      ],
+      [
+        "items.properties.refs",
+        { type: "array", items: { type: "object", properties: { refs: { type: "array" } } } },
+      ],
+      [
+        "properties.rows.items.properties.refs",
+        {
+          type: "object",
+          properties: {
+            rows: {
+              type: "array",
+              items: { type: "object", properties: { refs: { type: "array" } } },
+            },
+          },
+        },
+      ],
+      // A `required` entry declares a property just as surely as a
+      // `properties` key does, and is equally unsatisfiable.
+      ["required: [refs]", { type: "object", required: ["refs"] }],
+      [
+        "properties.section.required: [refs]",
+        { type: "object", properties: { section: { type: "object", required: ["refs"] } } },
+      ],
+    ];
+    for (const [label, schema] of refused) {
+      expect(
+        () => registerExtension(base, NS, { version: "1.0.0", schema, owner }),
+        `extension :: ${label}`,
+      ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+      expect(
+        () => registerKind(base, KIND, { version: "1.0.0", schema, owner }),
+        `kind :: ${label}`,
+      ).toThrowError(kernelError("LC_REGISTRY_INVALID"));
+      expect(hasExtension(base, NS, "1.0.0"), label).toBe(false);
+    }
+    // Nothing was claimed on the way to any of those rejections.
+    expect(base.claims.size).toBe(0);
+
+    // The message names the position and cites the ruling, so an author can
+    // act on it without reading this test.
+    let message = "";
+    try {
+      registerExtension(base, NS, { version: "1.0.0", schema: refused[0]![1], owner });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain(`${NS}@1.0.0`);
+    expect(message).toContain("$.properties.refs");
+    expect(message).toContain("$.objects[].refs");
+    expect(message).toContain("P3-C-003");
+
+    // The rule is the *exact* name, matching the boundary (M41(d)):
+    // neighbouring names register and their constraints still fire.
+    const accepted: LcRecord = {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        refsList: { type: "array", items: { type: "string" } },
+        Refs: { type: "array", items: { type: "string" } },
+        notRefs: { type: "array", items: { type: "string" } },
+        section: { type: "object", properties: { refsList: { type: "string" } } },
+      },
+    };
+    const registry = registerExtension(base, NS, { version: "1.0.0", schema: accepted, owner });
+    expect(hasExtension(registry, NS, "1.0.0")).toBe(true);
+    expect(() =>
+      validateExtension(registry, NS, "1.0.0", {
+        refsList: ["a"],
+        Refs: ["b"],
+        notRefs: ["c"],
+        section: { refsList: "d" },
+      }),
+    ).not.toThrow();
+    expect(() => validateExtension(registry, NS, "1.0.0", { refsList: [1n] })).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
+
+    // Every committed P28-A schema still registers cleanly, and the fixture
+    // still compiles — the check must not have made governed evidence
+    // unregisterable.
+    expect(() => referenceRegistry()).not.toThrow();
+    const reference = referenceRegistry();
+    expect(reference.kindSchemas.size).toBe(11);
+    expect(reference.extensionSchemas.size).toBe(3);
+    expect(() => buildCompileInput(fullPackage(), reference, TEST_TARGET)).not.toThrow();
+
+    // The envelope schema legitimately declares `$defs.object.properties.refs`
+    // because it describes the envelope, not a body or a payload. It is not a
+    // registered schema, and it could not become one: `$defs` is outside the
+    // enforceable keyword subset, so it is refused before the `refs` rule is
+    // ever consulted.
+    const envelope = readJson<LcRecord>("schemas/kernel-envelope.schema.json");
+    expect(Object.keys(envelope)).toContain("$defs");
+    expect(
+      Object.keys(
+        ((envelope["$defs"] as LcRecord)["object"] as LcRecord)["properties"] as LcRecord,
+      ),
+    ).toContain("refs");
+    let envelopeMessage = "";
+    try {
+      assertSupportedSchema(envelope);
+    } catch (error) {
+      envelopeMessage = (error as Error).message;
+    }
+    expect(envelopeMessage).toContain('unsupported JSON Schema keyword "$defs"');
+    expect(() => registerExtension(base, NS, { version: "2.0.0", schema: envelope, owner })).toThrowError(
+      kernelError("LC_REGISTRY_INVALID"),
+    );
   });
 });

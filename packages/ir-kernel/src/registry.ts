@@ -28,14 +28,22 @@
  *
  * "Immutable" here is a *runtime* property, not a type-level courtesy. A
  * `ReadonlyMap` is erased at compile time and the underlying `Map` is fully
- * mutable, so every map a registry exposes is sealed (`set`/`delete`/`clear`
- * replaced by throwing stubs, then frozen) and every stored document is
- * deep-copied on registration and then deep-frozen. That closes both routes
- * by which a registry's meaning could change under a digest that no longer
- * describes it: writing into the registry's own maps, and mutating the schema
- * object the caller passed in and still holds. The reference gets the second
- * of these from `copy.deepcopy(schema)` (`registry.py:147`); the first does
- * not arise there because its registry is a private-attribute class.
+ * mutable, so a registry exposes no native `Map` at all: every map is a
+ * {@link RegistryMap} facade whose storage lives in a `#private` field
+ * (see that class for why shadowing the mutators on a real `Map` was not
+ * enough), and every stored document is deep-copied on registration and then
+ * deep-frozen. That closes both routes by which a registry's meaning could
+ * change under a digest that no longer describes it: writing into the
+ * registry's own maps, and mutating the schema object the caller passed in
+ * and still holds. The reference gets the second of these from
+ * `copy.deepcopy(schema)` (`registry.py:147`); the first does not arise there
+ * because its registry is a private-attribute class.
+ *
+ * Registration is ordered so that *rejection precedes retention*: a schema is
+ * validated against the LC-C14N-1 value domain, then against the enforceable
+ * keyword subset, then against the reserved-key ruling, and only a document
+ * that survives all three is copied, frozen and stored. Nothing a caller
+ * still holds is ever frozen on a path that ends in a rejection.
  *
  * This is a behaviour-for-behaviour port of `lc_ir.registry.SchemaRegistry`
  * from the accepted P28-A evidence, with the mutable class replaced by an
@@ -46,7 +54,13 @@
 import { KernelError } from "./errors.js";
 import { assertSupportedSchema, schemaErrors } from "./json-schema.js";
 import { semanticHash } from "./normalize.js";
-import { compareCodePoints, isLcRecord, type LcRecord, type LcValue } from "./value.js";
+import {
+  compareCodePoints,
+  isLcRecord,
+  validateCanonicalValue,
+  type LcRecord,
+  type LcValue,
+} from "./value.js";
 
 const NAMESPACE_RE = /^[a-z][a-z0-9]*(?:\.[a-z0-9-]+)+$/;
 const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -128,27 +142,119 @@ export type MigrationResult = {
 
 const versionKey = (subject: string, version: string): string => `${subject}@${version}`;
 
-/** Map methods a registry map must never expose; see the module header. */
-const MAP_MUTATORS = ["set", "delete", "clear"] as const;
+/**
+ * The iterator types `Map` actually returns, without pinning a `lib` spelling
+ * (`MapIterator` in newer TypeScript libs, `IterableIterator` in older ones).
+ */
+type MapKeyIterator<K> = ReturnType<Map<K, unknown>["keys"]>;
+type MapValueIterator<V> = ReturnType<Map<unknown, V>["values"]>;
+type MapEntryIterator<K, V> = ReturnType<Map<K, V>["entries"]>;
 
 /**
- * A genuinely read-only map: the mutators are shadowed by non-configurable
- * throwing stubs and the instance is frozen, so `ReadonlyMap` stops being a
- * compile-time-only claim.
+ * A read-only map whose storage a reflective call cannot reach.
+ *
+ * The previous design was a real `Map` with `set`/`delete`/`clear` shadowed by
+ * non-configurable throwing stubs. That is not sufficient, and the review
+ * demonstrated why with a working attack: an own property only shadows the
+ * *property lookup*, not the underlying data. `Map.prototype.set.call(map, k,
+ * v)` reaches the original method object directly, finds the receiver's
+ * `[[MapData]]` internal slot intact, and writes. The reviewer's reproduction
+ * injected an executable migration edge into a frozen registry that way and
+ * then watched the compiler run the hijacked callback. `Object.freeze` does
+ * not help either: freezing a `Map` freezes its *properties*, and `[[MapData]]`
+ * is not a property.
+ *
+ * So a registry exposes no object with a `[[MapData]]` slot at all. The real
+ * `Map` lives in a `#private` field, which is not a property: it is invisible
+ * to `Object.keys`, `Object.getOwnPropertyNames`, `Reflect.ownKeys`,
+ * `structuredClone` and every proxy trap, and is reachable only from code
+ * lexically inside this class body. Every `Map.prototype` method — mutator
+ * *and* accessor — then throws a `TypeError` on "incompatible receiver",
+ * because a facade instance has no such slot to operate on.
+ *
+ * The mutators are still present as throwing stubs so that the direct spelling
+ * (`registry.claims.set(...)`, which is what an honest caller writing through
+ * an erased `ReadonlyMap` type would reach) fails with the registry's own
+ * `LC_REGISTRY_INVALID` rather than a bare "not a function". Both the instance
+ * and the prototype are frozen, so neither route can be re-opened by
+ * assignment.
+ *
+ * `forEach` is present because it is part of the `ReadonlyMap` interface this
+ * facade must keep satisfying for existing consumers; it is a pure read.
  */
-function frozenMap<K, V>(entries: Iterable<readonly [K, V]>): ReadonlyMap<K, V> {
-  const map = new Map<K, V>(entries as Iterable<[K, V]>);
-  for (const method of MAP_MUTATORS) {
-    Object.defineProperty(map, method, {
-      value: (): never =>
-        registryError(`Registry maps are immutable: Map.${method}() is not available`),
-      writable: false,
-      enumerable: false,
-      configurable: false,
-    });
+class RegistryMap<K, V> implements ReadonlyMap<K, V> {
+  /**
+   * The real storage. A `#private` field rather than a property, so no
+   * reflective or structural route reaches it from outside this class body.
+   */
+  readonly #entries: Map<K, V>;
+
+  constructor(entries: Iterable<readonly [K, V]>) {
+    const map = new Map<K, V>();
+    // Defensive: everything handed out by `get`/`values`/`entries` is already
+    // frozen at the point it was stored, and freezing again here means that
+    // holds for any future call site that forgets.
+    for (const [key, value] of entries) map.set(key, deepFreeze(value));
+    this.#entries = map;
+    Object.freeze(this);
   }
-  return Object.freeze(map);
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  get(key: K): V | undefined {
+    return this.#entries.get(key);
+  }
+
+  has(key: K): boolean {
+    return this.#entries.has(key);
+  }
+
+  keys(): MapKeyIterator<K> {
+    return this.#entries.keys();
+  }
+
+  values(): MapValueIterator<V> {
+    return this.#entries.values();
+  }
+
+  entries(): MapEntryIterator<K, V> {
+    return this.#entries.entries();
+  }
+
+  [Symbol.iterator](): MapEntryIterator<K, V> {
+    return this.#entries.entries();
+  }
+
+  forEach(
+    callback: (value: V, key: K, map: ReadonlyMap<K, V>) => void,
+    thisArg?: unknown,
+  ): void {
+    for (const [key, value] of this.#entries) callback.call(thisArg, value, key, this);
+  }
+
+  /** Present only so the direct spelling fails with the registry's own code. */
+  set(..._args: readonly unknown[]): never {
+    return registryError("Registry maps are immutable: Map.set() is not available");
+  }
+
+  /** As {@link RegistryMap.set}. */
+  delete(..._args: readonly unknown[]): never {
+    return registryError("Registry maps are immutable: Map.delete() is not available");
+  }
+
+  /** As {@link RegistryMap.set}. */
+  clear(..._args: readonly unknown[]): never {
+    return registryError("Registry maps are immutable: Map.clear() is not available");
+  }
 }
+
+// A frozen instance still inherits from a mutable prototype, and replacing
+// `RegistryMap.prototype.get` would rewrite what every existing registry
+// answers. Freeze the shape once, at module load.
+Object.freeze(RegistryMap.prototype);
+Object.freeze(RegistryMap);
 
 /**
  * Recursively freeze plain data in place.
@@ -167,7 +273,7 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** The registry value with every map sealed and the record itself frozen. */
+/** The registry value: every map a {@link RegistryMap}, the record frozen. */
 function sealRegistry(parts: {
   readonly claims: ReadonlyMap<string, NamespaceClaim>;
   readonly kindSchemas: ReadonlyMap<string, RegisteredSchema>;
@@ -177,12 +283,12 @@ function sealRegistry(parts: {
   readonly migrations: ReadonlyMap<string, readonly RegisteredMigration[]>;
 }): ExtensionRegistry {
   return Object.freeze({
-    claims: frozenMap(parts.claims),
-    kindSchemas: frozenMap(parts.kindSchemas),
-    extensionSchemas: frozenMap(parts.extensionSchemas),
-    currentKind: frozenMap(parts.currentKind),
-    currentExtension: frozenMap(parts.currentExtension),
-    migrations: frozenMap(parts.migrations),
+    claims: new RegistryMap(parts.claims),
+    kindSchemas: new RegistryMap(parts.kindSchemas),
+    extensionSchemas: new RegistryMap(parts.extensionSchemas),
+    currentKind: new RegistryMap(parts.currentKind),
+    currentExtension: new RegistryMap(parts.currentExtension),
+    migrations: new RegistryMap(parts.migrations),
   });
 }
 
@@ -251,6 +357,101 @@ export function claimNamespace(
   return sealRegistry({ ...registry, claims });
 }
 
+/**
+ * The one map key name the kernel package boundary reserves (P3-C-003).
+ * Kept in step with `RESERVED_REFS_KEY` in `graph.ts`, which enforces it on
+ * authored packages; this module enforces the *schema* side of the same
+ * ruling.
+ */
+const RESERVED_REFS_KEY = "refs";
+
+/**
+ * Reject a schema document that is outside the LC-C14N-1 value domain, before
+ * anything is copied, frozen, claimed or stored (P3-C-001, P3-C-002).
+ *
+ * This runs *first*, ahead of {@link assertSupportedSchema}, for two reasons
+ * the review demonstrated:
+ *
+ * - A cyclic schema (`schema.const = schema`) used to reach `copyRecord` and
+ *   blow the stack, surfacing as a host `RangeError` with no `code` — the
+ *   exact class of leak the kernel taxonomy exists to prevent.
+ *   {@link validateCanonicalValue} detects cycles with an explicit active-set
+ *   and reports them as a {@link KernelError}.
+ * - A schema carrying a host object (`const: new Date(0)`) used to be
+ *   *deep-copied* — which leaves a host object identical, because
+ *   `copyValue` only rebuilds plain records and arrays — and then deep-frozen,
+ *   so a registration that ultimately failed had already frozen an object the
+ *   caller still held. That contradicts this module's own guarantee that
+ *   "no caller can observe a value of theirs becoming frozen".
+ *
+ * Validating the *complete* document up front makes both impossible: nothing
+ * outside the value domain ever reaches the copy, and the whole schema — not
+ * just the keyword positions the subset validator walks — is known to be plain
+ * canonical data. Failures are reported as `LC_REGISTRY_INVALID`, because at
+ * this call site they are registration failures; the underlying
+ * `LC_ENVELOPE_INVALID` text is carried through in the message.
+ */
+function assertCanonicalSchemaDocument(schema: LcRecord, label: string): void {
+  try {
+    validateCanonicalValue(schema);
+  } catch (error) {
+    if (error instanceof KernelError) {
+      registryError(`Schema ${label} is not a canonical LC-C14N-1 document: ${error.message}`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Reject a schema that declares a property named exactly `refs` (P3-C-002,
+ * P3-C-003).
+ *
+ * A registered kind schema describes `$.objects[].body`; a registered
+ * extension schema describes `$.objects[].extensions.<ns>.data`. The package
+ * boundary reserves the key name `refs` everywhere except the kernel object
+ * reference list `$.objects[].refs` (see `assertRefsKeyIsReserved` in
+ * `graph.ts` for the layered C1 ruling), so neither of those positions can
+ * ever carry that key.
+ *
+ * A schema declaring such a property is therefore not merely unusual, it is
+ * *uninstantiable*: an optional `properties.refs` could never match, and a
+ * `required: ["refs"]` could never be satisfied — the package carrying it is
+ * rejected before validation is ever reached. Accepting the registration
+ * would leave the two halves of the ruling disagreeing, with the registry
+ * promising a shape the boundary forbids. Deny-by-default answers at
+ * registration time, where the schema author can still see it.
+ *
+ * The rule is the *exact* name, matching the boundary: `refsList`, `Refs` and
+ * `notRefs` are ordinary domain property names and are never touched.
+ */
+function assertNoReservedRefsProperty(schema: LcRecord, at: string, label: string): void {
+  const reserved = (path: string): never =>
+    registryError(
+      `${label}: ${path} declares a property named "${RESERVED_REFS_KEY}", which the ` +
+        `kernel package boundary reserves for the object reference list ` +
+        `$.objects[].${RESERVED_REFS_KEY} (P3-C-003). A body or extension payload can ` +
+        `never carry that key, so this constraint could never be instantiated; ` +
+        `rename the property`,
+    );
+
+  const properties = schema["properties"];
+  if (isLcRecord(properties)) {
+    for (const name of Object.keys(properties)) {
+      const child = properties[name];
+      if (name === RESERVED_REFS_KEY) reserved(`${at}.properties.${name}`);
+      if (isLcRecord(child)) {
+        assertNoReservedRefsProperty(child, `${at}.properties.${name}`, label);
+      }
+    }
+  }
+  const required = schema["required"];
+  if (Array.isArray(required) && required.includes(RESERVED_REFS_KEY)) {
+    reserved(`${at}.required`);
+  }
+  const items = schema["items"];
+  if (isLcRecord(items)) assertNoReservedRefsProperty(items, `${at}.items`, label);
+}
+
 /** A schema registration: subject, exact version, owner and schema document. */
 export type SchemaRegistration = {
   readonly version: string;
@@ -272,7 +473,15 @@ function registerSchema(
   if (!isLcRecord(registration.schema)) {
     registryError(`Schema for ${subject} must be a mapping`);
   }
-  assertSupportedSchema(registration.schema, `${subject}@${registration.version}`);
+  const label = versionKey(subject, registration.version);
+  // Rejection precedes retention: the whole document is proved to be plain
+  // canonical data, then enforceable, then instantiable — and only then is
+  // anything copied, frozen, claimed or stored. See
+  // {@link assertCanonicalSchemaDocument} for the two failures this ordering
+  // closes.
+  assertCanonicalSchemaDocument(registration.schema, label);
+  assertSupportedSchema(registration.schema, label);
+  assertNoReservedRefsProperty(registration.schema, "$", label);
   const claimed = claimNamespace(registry, namespaceForSubject(subject), registration.owner);
   // Deep-copied before it is hashed and stored, so the registered document is
   // the document that was validated and digested — a later mutation of the
@@ -287,7 +496,7 @@ function registerSchema(
     schema,
     digest: semanticHash(schema),
   });
-  const key = versionKey(subject, registration.version);
+  const key = label;
   const existing = store.get(key);
   if (existing !== undefined && existing.digest !== record.digest) {
     registryError(
