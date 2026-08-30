@@ -151,6 +151,30 @@ type MapValueIterator<V> = ReturnType<Map<unknown, V>["values"]>;
 type MapEntryIterator<K, V> = ReturnType<Map<K, V>["entries"]>;
 
 /**
+ * Cached `Map.prototype` intrinsics, captured once at module evaluation.
+ *
+ * Every facade read below goes through `Reflect.apply` on these pinned
+ * references rather than dynamic method dispatch on the private map. The
+ * distinction matters: `this.#entries.get(key)` performs a property lookup on
+ * the mutable global `Map.prototype` at every call, so an override installed
+ * there (`Map.prototype.get = tamperedGet`) would receive the private
+ * `#entries` map as its `this` receiver — handing external code a receiver
+ * with a live `[[MapData]]` slot and, with it, write access to registry
+ * storage that every other route already denies. Pinning the intrinsics at
+ * module load means no later prototype override can ever be reached from
+ * inside this class body, and the private receiver never flows through a
+ * function this module did not capture itself.
+ */
+const MAP_GET = Map.prototype.get;
+const MAP_SET = Map.prototype.set;
+const MAP_HAS = Map.prototype.has;
+const MAP_KEYS = Map.prototype.keys;
+const MAP_VALUES = Map.prototype.values;
+const MAP_ENTRIES = Map.prototype.entries;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!;
+const MAP_FOR_EACH = Map.prototype.forEach;
+
+/**
  * A read-only map whose storage a reflective call cannot reach.
  *
  * The previous design was a real `Map` with `set`/`delete`/`clear` shadowed by
@@ -171,6 +195,14 @@ type MapEntryIterator<K, V> = ReturnType<Map<K, V>["entries"]>;
  * lexically inside this class body. Every `Map.prototype` method — mutator
  * *and* accessor — then throws a `TypeError` on "incompatible receiver",
  * because a facade instance has no such slot to operate on.
+ *
+ * The remaining boundary hole was the facade's *own* reads: invoking
+ * `this.#entries.get(...)` through dynamic dispatch traverses the mutable
+ * `Map.prototype`, so an overridden global method would run with the private
+ * map as its receiver (Round 4 BLOCKER). Every read therefore goes through
+ * the module-pinned intrinsics above via `Reflect.apply`, so the private
+ * receiver is only ever passed to functions captured before any consumer
+ * code could tamper with the global prototype.
  *
  * The mutators are still present as throwing stubs so that the direct spelling
  * (`registry.claims.set(...)`, which is what an honest caller writing through
@@ -193,45 +225,55 @@ class RegistryMap<K, V> implements ReadonlyMap<K, V> {
     const map = new Map<K, V>();
     // Defensive: everything handed out by `get`/`values`/`entries` is already
     // frozen at the point it was stored, and freezing again here means that
-    // holds for any future call site that forgets.
-    for (const [key, value] of entries) map.set(key, deepFreeze(value));
+    // holds for any future call site that forgets. The write goes through the
+    // pinned intrinsic so the private map is never a receiver of an
+    // overridden global `set` either.
+    for (const [key, value] of entries) {
+      Reflect.apply(MAP_SET, map, [key, deepFreeze(value)]);
+    }
     this.#entries = map;
     Object.freeze(this);
   }
 
   get size(): number {
-    return this.#entries.size;
+    return Reflect.apply(MAP_SIZE_GET, this.#entries, []) as number;
   }
 
   get(key: K): V | undefined {
-    return this.#entries.get(key);
+    return Reflect.apply(MAP_GET, this.#entries, [key]) as V | undefined;
   }
 
   has(key: K): boolean {
-    return this.#entries.has(key);
+    return Reflect.apply(MAP_HAS, this.#entries, [key]) as boolean;
   }
 
   keys(): MapKeyIterator<K> {
-    return this.#entries.keys();
+    return Reflect.apply(MAP_KEYS, this.#entries, []) as MapKeyIterator<K>;
   }
 
   values(): MapValueIterator<V> {
-    return this.#entries.values();
+    return Reflect.apply(MAP_VALUES, this.#entries, []) as MapValueIterator<V>;
   }
 
   entries(): MapEntryIterator<K, V> {
-    return this.#entries.entries();
+    return Reflect.apply(MAP_ENTRIES, this.#entries, []) as MapEntryIterator<K, V>;
   }
 
   [Symbol.iterator](): MapEntryIterator<K, V> {
-    return this.#entries.entries();
+    return Reflect.apply(MAP_ENTRIES, this.#entries, []) as MapEntryIterator<K, V>;
   }
 
   forEach(
     callback: (value: V, key: K, map: ReadonlyMap<K, V>) => void,
     thisArg?: unknown,
   ): void {
-    for (const [key, value] of this.#entries) callback.call(thisArg, value, key, this);
+    // The pinned intrinsic iterates; the wrapper substitutes this facade for
+    // the private map in the callback's third argument, preserving
+    // encapsulation of the real receiver.
+    const wrapped = (value: V, key: K): void => {
+      callback.call(thisArg, value, key, this);
+    };
+    Reflect.apply(MAP_FOR_EACH, this.#entries, [wrapped]);
   }
 
   /** Present only so the direct spelling fails with the registry's own code. */
