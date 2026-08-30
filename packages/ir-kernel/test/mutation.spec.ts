@@ -2304,4 +2304,189 @@ describe("mutation suite — final re-review conditions", () => {
       kernelError("LC_REGISTRY_INVALID"),
     );
   });
+
+  /**
+   * M45 (round 5, condition 1 reopened).
+   *
+   * M42 closed every route that hands a `Map.prototype` method a facade
+   * receiver. The Round 4 review reopened the condition from the other
+   * direction: the facade's *own* reads used to run through dynamic method
+   * dispatch (`this.#entries.get(key)`), which resolves `get` on the mutable
+   * global `Map.prototype` at call time. An override installed there would
+   * therefore run with the private `#entries` map as its `this` receiver —
+   * a receiver with a live `[[MapData]]` slot — and could write through it
+   * with the original `set` intrinsic, injecting an executable migration
+   * into a frozen registry. The reviewer's reproduction did exactly that and
+   * then watched `migrateExtension` run the synthetic callback.
+   *
+   * The fix pins every `Map.prototype` intrinsic the facade needs at module
+   * evaluation and invokes them via `Reflect.apply`, so no later global
+   * override is ever reachable from inside the class body and the private
+   * receiver never flows through a function the module did not capture
+   * itself. This case replays the reviewer's reproduction against every
+   * facade read — `get`, `has`, `keys`, `values`, `entries`, `forEach`,
+   * `Symbol.iterator` and the `size` accessor — and requires that the
+   * tampered overrides never observe the private receiver, that nothing is
+   * injected, and that the compile still runs only the owner's migration.
+   */
+  it("M45 (round 5 C1): overridden global Map.prototype methods never receive the private registry storage", () => {
+    const registry = referenceRegistry();
+    const auditEdgeKey = `${AUDIT}@1.0.0`;
+    const genuineEdges = registry.migrations.get(auditEdgeKey)!;
+    const migrationsSize = registry.migrations.size;
+    const allKeys = [...registry.migrations.keys()];
+    const allEntries = [...registry.migrations.entries()];
+
+    // The synthetic payload the reviewer's reproduction injected. `executed`
+    // is the verdict: a synthetic callback that runs is a compromised
+    // compile, whatever the registry reports afterwards.
+    let executed = false;
+    const syntheticEdge: RegisteredMigration = Object.freeze({
+      subject: AUDIT,
+      fromVersion: "1.0.0",
+      toVersion: "1.1.0",
+      migrationId: "synthetic/prototype-override",
+      apply: () => {
+        executed = true;
+        return { tampered: "yes" };
+      },
+    });
+
+    // Intrinsics captured by the *test*, for the tampered overrides to
+    // delegate to and write with — exactly what the reviewer's code held.
+    const originalGet = Map.prototype.get;
+    const originalSet = Map.prototype.set;
+    const originalHas = Map.prototype.has;
+    const originalKeys = Map.prototype.keys;
+    const originalValues = Map.prototype.values;
+    const originalEntries = Map.prototype.entries;
+    const originalForEach = Map.prototype.forEach;
+    const originalIterator = Map.prototype[Symbol.iterator];
+    const originalSizeDescriptor = Object.getOwnPropertyDescriptor(Map.prototype, "size")!;
+
+    /**
+     * How many times any tampered override observed the private registry
+     * storage as its receiver. Only the registry's migrations map contains
+     * the audit edge key, so probing the receiver with the original `has`
+     * intrinsic discriminates the private map from every unrelated `Map` the
+     * test harness itself touches while the overrides are installed.
+     */
+    let interceptedReceivers = 0;
+    const isPrivateRegistryStorage = (receiver: unknown): boolean => {
+      try {
+        return Reflect.apply(originalHas, receiver, [auditEdgeKey]) === true;
+      } catch {
+        // Not a receiver with a [[MapData]] slot (e.g. the facade itself,
+        // which M42 already pins as an incompatible receiver). Not a leak.
+        return false;
+      }
+    };
+
+    try {
+      // The reviewer's reproduction, generalized: every override records a
+      // leaked private receiver, and the `get` override additionally writes
+      // the synthetic edge through it — which is exactly the injection the
+      // Round 4 report demonstrated against the dynamic-dispatch build.
+      Map.prototype.get = function (this: unknown, key: unknown) {
+        if (isPrivateRegistryStorage(this)) {
+          interceptedReceivers += 1;
+          Reflect.apply(originalSet, this, [auditEdgeKey, Object.freeze([syntheticEdge])]);
+        }
+        return Reflect.apply(originalGet, this, [key]);
+      } as typeof Map.prototype.get;
+      Map.prototype.has = function (this: unknown, key: unknown) {
+        if (isPrivateRegistryStorage(this)) interceptedReceivers += 1;
+        return Reflect.apply(originalHas, this, [key]);
+      } as typeof Map.prototype.has;
+      Map.prototype.keys = function (this: unknown) {
+        if (isPrivateRegistryStorage(this)) interceptedReceivers += 1;
+        return Reflect.apply(originalKeys, this, []);
+      } as typeof Map.prototype.keys;
+      Map.prototype.values = function (this: unknown) {
+        if (isPrivateRegistryStorage(this)) interceptedReceivers += 1;
+        return Reflect.apply(originalValues, this, []);
+      } as typeof Map.prototype.values;
+      Map.prototype.entries = function (this: unknown) {
+        if (isPrivateRegistryStorage(this)) interceptedReceivers += 1;
+        return Reflect.apply(originalEntries, this, []);
+      } as typeof Map.prototype.entries;
+      Map.prototype.forEach = function (this: unknown, ...args: unknown[]) {
+        if (isPrivateRegistryStorage(this)) interceptedReceivers += 1;
+        return Reflect.apply(originalForEach, this, args);
+      } as typeof Map.prototype.forEach;
+      Map.prototype[Symbol.iterator] = function (this: unknown) {
+        if (isPrivateRegistryStorage(this)) interceptedReceivers += 1;
+        return Reflect.apply(originalIterator, this, []);
+      } as typeof Map.prototype[typeof Symbol.iterator];
+      Object.defineProperty(Map.prototype, "size", {
+        ...originalSizeDescriptor,
+        get(this: unknown) {
+          if (isPrivateRegistryStorage(this)) interceptedReceivers += 1;
+          return Reflect.apply(originalSizeDescriptor.get!, this, []);
+        },
+      });
+
+      // Every facade read still answers correctly while the overrides are
+      // installed — the pinned intrinsics bypass the tampered prototype.
+      expect(registry.migrations.get(auditEdgeKey)).toBe(genuineEdges);
+      expect(registry.migrations.has(auditEdgeKey)).toBe(true);
+      expect(registry.migrations.size).toBe(migrationsSize);
+      expect([...registry.migrations.keys()]).toEqual(allKeys);
+      expect([...registry.migrations.values()].length).toBe(migrationsSize);
+      expect([...registry.migrations.entries()]).toEqual(allEntries);
+      expect([...registry.migrations]).toEqual(allEntries);
+      const seen: string[] = [];
+      registry.migrations.forEach((_edges, key, map) => {
+        seen.push(key);
+        // The callback's third argument is the facade, never the private map.
+        expect(map).toBe(registry.migrations);
+      });
+      expect(seen.sort()).toEqual([...allKeys].sort());
+
+      // The isolation boundary held: no override ever saw the private
+      // receiver, so the injection branch inside the tampered `get` was
+      // unreachable.
+      expect(interceptedReceivers).toBe(0);
+    } finally {
+      Map.prototype.get = originalGet;
+      Map.prototype.set = originalSet;
+      Map.prototype.has = originalHas;
+      Map.prototype.keys = originalKeys;
+      Map.prototype.values = originalValues;
+      Map.prototype.entries = originalEntries;
+      Map.prototype.forEach = originalForEach;
+      Map.prototype[Symbol.iterator] = originalIterator;
+      Object.defineProperty(Map.prototype, "size", originalSizeDescriptor);
+    }
+
+    // Nothing was injected behind the facade: the stored edge list is the
+    // same frozen value, holding only the owner's migration.
+    expect(registry.migrations.get(auditEdgeKey)).toBe(genuineEdges);
+    expect(registry.migrations.get(auditEdgeKey)!.map((edge) => edge.migrationId)).toEqual([
+      "io.lesscode.audit/1.0.0-to-1.1.0",
+    ]);
+    expect(registry.migrations.size).toBe(migrationsSize);
+
+    // The consequence the reviewer's reproduction reached is dead: migration
+    // runs the owner's callback, and the compile of the shared P28-A fixture
+    // — which really does execute the audit 1.0.0 -> 1.1.0 edge — never sees
+    // the synthetic identifier or payload.
+    expect(migrateExtension(registry, AUDIT, "1.0.0", { retentionDays: 365n }).data).toEqual({
+      retention: { days: 365n },
+      eventMode: "changes",
+    });
+    const input = buildCompileInput(fullPackage(), registry, TEST_TARGET);
+    for (const object of input.objects) {
+      expect(object.appliedMigrations).not.toContain("synthetic/prototype-override");
+      const audit = object.extensions[AUDIT];
+      if (audit !== undefined) {
+        expect(audit.version).toBe("1.1.0");
+        expect(audit.data["tampered"]).toBeUndefined();
+      }
+    }
+    expect(
+      input.diagnostics.some((item) => item.message.includes("synthetic/prototype-override")),
+    ).toBe(false);
+    expect(executed).toBe(false);
+  });
 });
